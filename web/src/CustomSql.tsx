@@ -1,15 +1,133 @@
 // "Test custom SQL": paste or edit a read-only SELECT, run it in the run's
 // sandboxed DuckDB, and see exactly which orders it gets wrong and by how
-// much — compared with the verified Group by order plan. Deterministic and
-// local: no model call, nothing exported.
+// much — compared with the verified Group by order plan. The check itself is
+// deterministic and local. Repair is opt-in: consent sends only the SQL, the
+// fixed schema and anonymized failure shapes to Fireworks Nexus Auto, and
+// every candidate it returns is still judged by the local oracle.
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Play, Terminal, TriangleAlert, X } from "lucide-react";
-import { ApiFailure, checkSql, fetchSqlPresets } from "./api";
-import type { CustomSqlResult, SqlPreset, StrategyReport } from "./types";
+import {
+  CheckCircle2,
+  History,
+  Loader2,
+  Play,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { ApiFailure, checkSql, fetchSqlPresets, repairSql } from "./api";
+import recordedFile from "./recordedRepair.json";
+import type {
+  CustomSqlResult,
+  RepairResult,
+  RepairRound,
+  SqlPreset,
+  StrategyReport,
+} from "./types";
 import { fmtInt } from "./format";
 import { useMoney } from "./currency";
 import { Totals, shortId } from "./Workspace";
+
+type RecordedEntry = {
+  preset?: string;
+  initial_mismatch_count?: number | null;
+  repair?: RepairResult;
+};
+
+// Receipts measured once on the 2,000-order USD benchmark, labelled as such
+// in the UI. Shown when a live repair is unavailable or rate-limited.
+const RECORDED = recordedFile as unknown as {
+  generated_at: string | null;
+  source: string;
+  presets: Record<string, RecordedEntry>;
+};
+
+const STATUS_TEXT: Record<string, string> = {
+  verified: "verified",
+  failed: "not repaired",
+  unavailable: "advisor unavailable",
+  rate_limited: "rate limited",
+  timeout: "timed out",
+  error: "provider error",
+  invalid: "unusable reply",
+};
+
+function Receipt({
+  repair,
+  before,
+  applied,
+  onApply,
+  recorded,
+}: {
+  repair: RepairResult;
+  before: number | null;
+  applied: boolean;
+  onApply: (sql: string) => void;
+  recorded?: { date: string | null };
+}) {
+  const chain: string[] = [];
+  if (before !== null) chain.push(String(before));
+  for (const r of repair.rounds) if (r.mismatch_count !== null) chain.push(String(r.mismatch_count));
+  return (
+    <div className={"repair-receipt " + (repair.status === "verified" ? "good" : "bad")}>
+      {recorded && (
+        <p className="recorded-tag">
+          <History size={14} /> Recorded replay — measured {recorded.date ?? "earlier"} on the
+          2,000-order USD benchmark, not a live call
+        </p>
+      )}
+      <p className="repair-head" role="status">
+        <b>
+          {repair.status === "verified"
+            ? `Repair verified in round ${repair.rounds.length}`
+            : `Repair ${STATUS_TEXT[repair.status] ?? repair.status}`}
+        </b>
+        {chain.length > 0 && (
+          <span className="chain" aria-label="Mismatched orders per round">
+            {chain.join(" → ")}
+          </span>
+        )}
+        <small>
+          {repair.model ?? "no model served"} · {repair.total_elapsed_ms} ms
+        </small>
+      </p>
+      {repair.note && repair.status !== "verified" && <p className="repair-note">{repair.note}</p>}
+      {repair.rounds.length > 0 && (
+        <ol className="rounds">
+          {repair.rounds.map((r: RepairRound) => (
+            <li key={r.round} className={r.passed ? "pass" : "fail"}>
+              <span className="round-no">Round {r.round}</span>
+              <span className="round-model">{r.model ?? "—"}</span>
+              <span className="round-ms">{r.elapsed_ms} ms</span>
+              <span className="round-out">
+                {r.error
+                  ? `refused: ${r.error}`
+                  : r.passed
+                    ? "pass · 0 mismatches"
+                    : `${r.mismatch_count ?? "?"} wrong · ${r.failed_checks.join(", ") || "failed"}`}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {repair.final_sql && (
+        <div className="apply-row">
+          <code className="final-sql">{repair.final_sql}</code>
+          <button
+            className="primary"
+            disabled={applied}
+            onClick={() => onApply(repair.final_sql!)}
+          >
+            {applied ? <CheckCircle2 size={15} /> : <Play size={15} />}
+            {applied ? "Applied to editor" : "Apply verified SQL"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const STARTER = `SELECT o.order_id,
        SUM(p.cents) AS paid_cents
@@ -41,6 +159,11 @@ export default function CustomSql({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CustomSqlResult | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [repairing, setRepairing] = useState(false);
+  const [repair, setRepair] = useState<RepairResult | null>(null);
+  const [repairError, setRepairError] = useState<string | null>(null);
+  const [applied, setApplied] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -59,11 +182,43 @@ export default function CustomSql({
     };
   }, []);
 
+  function resetRepair() {
+    setRepair(null);
+    setRepairError(null);
+    setApplied(false);
+  }
+
   function choose(p: SqlPreset) {
     setActive(p.key);
     setSql(p.sql);
     setResult(null);
     setError(null);
+    resetRepair();
+  }
+
+  async function runRepair() {
+    if (!consent) return;
+    setRepairing(true);
+    setRepairError(null);
+    try {
+      setRepair(await repairSql(runId, sql, true));
+    } catch (e) {
+      setRepair(null);
+      setRepairError(
+        e instanceof ApiFailure
+          ? e.body.message || "The repair request was refused."
+          : "The local API did not respond.",
+      );
+    } finally {
+      setRepairing(false);
+    }
+  }
+
+  function applySql(finalSql: string) {
+    setSql(finalSql);
+    setResult(null);
+    setError(null);
+    setApplied(true);
   }
 
   async function run() {
@@ -86,6 +241,9 @@ export default function CustomSql({
   }
 
   const preset = presets.find((p) => p.key === active);
+  const recorded = active && preset && preset.sql === sql ? RECORDED.presets[active] : undefined;
+  const showRecorded =
+    !!recorded?.repair && !!repair && repair.status !== "verified" && !applied;
   return (
     <section className="panel custom-sql" aria-label="Test custom SQL">
       <div className="row">
@@ -126,6 +284,7 @@ export default function CustomSql({
         onChange={(e) => {
           setSql(e.target.value);
           setResult(null);
+          resetRepair();
         }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !busy) void run();
@@ -223,6 +382,65 @@ export default function CustomSql({
                 </button>
               ))}
             </div>
+          )}
+        </div>
+      )}
+      {((result && !result.passed) || repair || repairError) && (
+        <div className="repair">
+          {result && !result.passed && !repair && (
+            <>
+              <label className="repair-consent">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  disabled={repairing}
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                <ShieldCheck size={15} />
+                <span>
+                  Send this SQL, the fixed table schema and up to 3 anonymized failure shapes
+                  (item and payment counts, rounded amounts — never order IDs or rows) to
+                  Fireworks Nexus Auto. Optional; provider charges may apply. Every candidate
+                  is still judged by the local oracle.
+                </span>
+              </label>
+              <div className="actions">
+                <button
+                  className="primary"
+                  disabled={!consent || repairing}
+                  onClick={runRepair}
+                >
+                  {repairing ? (
+                    <Loader2 className="spin" size={15} />
+                  ) : (
+                    <Sparkles size={15} />
+                  )}
+                  {repairing ? "Repairing…" : "Repair with Fireworks Nexus"}
+                </button>
+              </div>
+            </>
+          )}
+          {repairError && (
+            <p className="error-box" role="alert">
+              {repairError}
+            </p>
+          )}
+          {repair && (
+            <Receipt
+              repair={repair}
+              before={result?.mismatch_total ?? recorded?.initial_mismatch_count ?? null}
+              applied={applied}
+              onApply={applySql}
+            />
+          )}
+          {showRecorded && recorded?.repair && (
+            <Receipt
+              repair={recorded.repair}
+              before={recorded.initial_mismatch_count ?? null}
+              applied={applied}
+              onApply={applySql}
+              recorded={{ date: RECORDED.generated_at }}
+            />
           )}
         </div>
       )}

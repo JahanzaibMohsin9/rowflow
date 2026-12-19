@@ -213,3 +213,23 @@ export interface CustomSqlResult {
   mismatch_total: number;
   mismatches: CustomSqlMismatch[];
 }
+
+export interface RepairRound {
+  round: number;
+  model: string | null;
+  elapsed_ms: number;
+  passed: boolean;
+  mismatch_count: number | null;
+  failed_checks: string[];
+  sql: string | null;
+  error: string | null;
+}
+
+export interface RepairResult {
+  status: string; // verified | failed | unavailable | rate_limited | timeout | error | invalid
+  note: string;
+  final_sql: string | null;
+  rounds: RepairRound[];
+  total_elapsed_ms: number;
+  model: string | null;
+}

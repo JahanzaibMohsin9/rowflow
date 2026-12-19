@@ -8,6 +8,7 @@ import type {
   MappingPreview,
   OrderTrace,
   OrdersPage,
+  RepairResult,
   RunCreated,
   SqlPreset,
   StrategyKey,
@@ -137,6 +138,22 @@ export async function checkSql(runId: string, sql: string): Promise<CustomSqlRes
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sql }),
+    })
+  );
+}
+
+// Opt-in, consent-gated counterexample-guided repair via Fireworks Nexus Auto.
+// The server judges every candidate with the same deterministic oracle.
+export async function repairSql(
+  runId: string,
+  sql: string,
+  consent: boolean
+): Promise<RepairResult> {
+  return unwrap<RepairResult>(
+    await fetch(`/api/runs/${runId}/repair-sql`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sql, consent }),
     })
   );
 }
