@@ -86,13 +86,14 @@ export async function fetchTrace(runId: string, key: string): Promise<OrderTrace
 
 export async function compareRun(
   runId: string,
-  strategies: StrategyKey[]
+  strategies: StrategyKey[],
+  advice: boolean
 ): Promise<CompareResult> {
   return unwrap<CompareResult>(
     await fetch(`/api/runs/${runId}/compare`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strategies }),
+      body: JSON.stringify({ strategies, advice }),
     })
   );
 }
@@ -103,3 +104,6 @@ export async function deleteRun(runId: string): Promise<void> {
     throw new ApiFailure(response.status, { error: "unknown", message: "Discard failed" });
   }
 }
+
+export const exportUrl = (runId: string, strategy: StrategyKey): string =>
+  `/api/runs/${runId}/export?strategy=${strategy}`;

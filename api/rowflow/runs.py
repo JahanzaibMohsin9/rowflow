@@ -36,6 +36,7 @@ class Run:
     warnings: list[dict[str, Any]]
     blocked: str | None
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
+    advice_calls: int = 0
     created: float = field(default_factory=time.monotonic)
     last_used: float = field(default_factory=time.monotonic)
     lock: threading.RLock = field(default_factory=threading.RLock)

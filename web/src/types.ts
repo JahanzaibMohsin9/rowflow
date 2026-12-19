@@ -125,9 +125,19 @@ export interface OrderTrace {
   plans: TracePlan[];
 }
 
+export interface Advisory {
+  status: "ok" | "unavailable" | "invalid" | "timeout" | "error" | "rate_limited";
+  note: string;
+  model: string | null;
+  plan: string | null;
+  reason: string | null;
+  review: boolean;
+  elapsed_ms: number;
+}
+
 export interface CompareResult {
   results: StrategyReport[];
-  advisory: null;
+  advisory: Advisory | null;
 }
 
 export interface MappingPreview {

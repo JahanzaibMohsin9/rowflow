@@ -140,6 +140,7 @@ class TraceOut(BaseModel):
 
 class CompareRequest(BaseModel):
     strategies: list[StrategyKey]
+    advice: bool = False
 
 
 class CompareOut(BaseModel):

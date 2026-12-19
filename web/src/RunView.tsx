@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   ChevronRight,
   Code2,
+  Download,
   GitCompare,
   Loader2,
   RefreshCw,
   Search,
+  Sparkles,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -17,10 +19,12 @@ import {
   ApiFailure,
   compareRun,
   deleteRun,
+  exportUrl,
   fetchOrders,
   fetchTrace,
 } from "./api";
 import type {
+  Advisory,
   CheckResult,
   OrderSummary,
   OrderTrace,
@@ -182,6 +186,8 @@ export default function RunView({
   const [loading, setLoading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [adviceConsent, setAdviceConsent] = useState(false);
+  const [advisory, setAdvisory] = useState<Advisory | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [trace, setTrace] = useState<OrderTrace | null>(null);
   const seq = useRef(0);
@@ -234,11 +240,12 @@ export default function RunView({
     setComparing(true);
     setCompareError(null);
     try {
-      const result = await compareRun(run.run_id, ALL);
+      const result = await compareRun(run.run_id, ALL, adviceConsent);
       setReports((prev) => ({
         ...prev,
         ...Object.fromEntries(result.results.map((r) => [r.strategy, r])),
       }));
+      setAdvisory(result.advisory);
     } catch (e) {
       setCompareError(
         e instanceof ApiFailure
@@ -342,6 +349,18 @@ export default function RunView({
             </button>
             {compareError && <span className="inline-error">{compareError}</span>}
           </div>
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={adviceConsent}
+              onChange={(e) => setAdviceConsent(e.target.checked)}
+            />
+            <span>
+              Ask Nexus Auto for a suggestion — sends aggregate table counts
+              only, no order ids or rows. Optional; built-in checks always run.
+            </span>
+          </label>
+          {advisory && <AdvisoryPanel advisory={advisory} />}
 
           <section className="totals" aria-live="polite">
             <div>
@@ -499,6 +518,27 @@ export default function RunView({
                 Python total computed from the raw payment records before any
                 join. Missing payments stay NULL, never zero.
               </p>
+              <div className="export-row">
+                {report.passed ? (
+                  <a
+                    className="primary"
+                    href={exportUrl(run.run_id, strategy)}
+                    download="rowflow_export.zip"
+                  >
+                    <Download size={16} /> Export verified bundle
+                  </a>
+                ) : (
+                  <span className="export-disabled">
+                    <Download size={16} /> Export locked —{" "}
+                    {report.checks.filter((c) => !c.passed).length} check
+                    {report.checks.filter((c) => !c.passed).length === 1 ? "" : "s"} failing
+                  </span>
+                )}
+                <small>
+                  repaired.sql · assert_conservation.sql ·
+                  reconciliation_report.json · affected_orders.csv
+                </small>
+              </div>
               <details className="sql">
                 <summary>
                   <Code2 size={16} /> Executed SQL <ChevronRight size={14} />
@@ -510,6 +550,37 @@ export default function RunView({
         </>
       )}
     </main>
+  );
+}
+
+function AdvisoryPanel({ advisory }: { advisory: Advisory }) {
+  const planLabels: Record<string, string> = {
+    group_children: "group each child table by order",
+    distinct_amounts: "sum distinct amounts",
+    payments_only: "report payments without items",
+    ask_user: "ask the analyst",
+  };
+  if (advisory.status !== "ok") {
+    return (
+      <p className="advisory off" role="status">
+        <Sparkles size={14} /> {advisory.note} (advisor {advisory.status}; no
+        suggestion applied)
+      </p>
+    );
+  }
+  return (
+    <p className="advisory" role="status">
+      <Sparkles size={14} />
+      <span>
+        Nexus Auto suggests <b>{planLabels[advisory.plan ?? ""] ?? advisory.plan}</b> —{" "}
+        {advisory.reason}
+        {advisory.review ? " (needs review)" : ""}.{" "}
+        <small>
+          {advisory.model} · {advisory.elapsed_ms} ms · suggestion only, the plan ran
+          locally and local checks decide validity
+        </small>
+      </span>
+    </p>
   );
 }
 

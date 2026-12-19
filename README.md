@@ -1,6 +1,8 @@
 # RowFlow
 
-RowFlow shows how joining order items to payments can change a report. This starter runs three read-only SQL strategies in DuckDB over **five synthetic orders**. It requires no API key and makes no model calls. It does not currently accept uploads or arbitrary queries.
+RowFlow shows how joining order items to payments can silently change a report, traces the difference to individual orders, compares SQL repairs, and exports a corrected query with checks that catch the same mistake tomorrow.
+
+It runs entirely on your machine: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required and the deterministic path makes no model calls.
 
 ## Run locally
 
@@ -22,11 +24,11 @@ npm ci
 npm run dev
 ```
 
-Open [RowFlow](http://127.0.0.1:5173). Vite proxies /api to the local backend. On Windows PowerShell, use npm.cmd if execution policy blocks npm.ps1. Inspect the [API schema](http://127.0.0.1:8000/docs) or [sample response](http://127.0.0.1:8000/api/sample).
+Open [RowFlow](http://127.0.0.1:5173). Vite proxies `/api` to the local backend. On Windows PowerShell, use `npm.cmd` if execution policy blocks `npm.ps1`. The API schema is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 ## Try an order
 
-Select RF-1042. It contains two items and two different payments of R$239.39 each.
+The built-in synthetic sample loads immediately. Select RF-1042: it contains two items and two different payments of R$239.39 each.
 
 | Strategy | Payment total | Why |
 |---|---:|---|
@@ -34,9 +36,119 @@ Select RF-1042. It contains two items and two different payments of R$239.39 eac
 | Distinct amounts | R$239.39 | Two different payments have the same amount. |
 | Group by order | R$478.78 | Each child table contributes at most one summary per order. |
 
-Inspect the SQL in the browser. All amounts use integer cents. An order missing its payment shows “Missing”. The comparison covers recorded payments in the fixture. It does not establish a business definition of revenue.
+The sample uses five invented orders. It is not a business export.
 
-## Check the starter
+## Use your own CSVs
+
+Choose **Use my CSVs** and supply three UTF-8 CSV files with header rows:
+
+| File | Required fields | Accepted source column names |
+|---|---|---|
+| Orders | `order_id` | `order_id` |
+| Items | `order_id`, `item_id` | `order_id`; `order_item_id` or `item_id` |
+| Payments | `order_id`, `payment_id`, `amount` | `order_id`; `payment_sequential` or `payment_id`; `payment_value`, `payment_amount` or `amount` |
+
+Extra columns are accepted and discarded immediately (the Olist dataset exports work as-is). Headers are trimmed and a UTF-8 BOM is tolerated. IDs are preserved literally — leading zeros, case and punctuation survive. Column matching is case-insensitive; zero matches or several matches stop the import with an explicit message before any analysis runs. An explicit mapping can also be supplied to `POST /api/runs` as a JSON `mapping` form field.
+
+The confirmed report definition is fixed: **one row per order · sum of recorded payment records · BRL**. All order statuses are included. This is the total of recorded payment records, not net revenue, recognized revenue or cash received.
+
+**Limits and validation**
+
+- 25 MiB per file, 250,000 rows per table, 1 MiB per field, and 2,000,000 rows for the expanded naive join; exceeding any limit is refused with an actionable message.
+- Required keys must be non-blank and contain no control characters.
+- Order IDs must be unique; `(order_id, item_id)` and `(order_id, payment_id)` must be unique. Violations are refused with the offending row number.
+- Amounts must be plain decimal strings with a dot separator and at most two decimals (`239.39`, `75`, `-12.50`). Commas, exponents, `NaN`/`Infinity`, more than two decimals and magnitudes beyond R$10 trillion are rejected — never rounded. Everything is computed in integer cents.
+- Zero is a valid amount and stays zero. An order with no payment records reports **NULL**, never zero.
+- Negative amounts (reversals, adjustments) are accepted and preserved exactly.
+- Child rows whose `order_id` is not in the orders file are exposed as **orphans**; the run is created for inspection, but comparison, verification and export are blocked until the input is fixed.
+
+## How it works
+
+1. **Ingestion** parses the three bounded streams into normalized rows and builds an **independent reference in Python** from the raw payment identities and integer-cent sums — before any join exists. The reference stores the order set, item counts, payment counts, sums, equal-amount flags and source row references.
+2. **Execution** runs approved SQL templates in one in-memory DuckDB connection per run, with external access and extension loading disabled. Users and models never supply SQL.
+3. **Verification** compares the executed result against the reference for every order. Each check reports pass/fail, a mismatch count and sample order IDs:
+   - result contains exactly the source orders; one row per order;
+   - item count and payment-record count per order;
+   - payment amount per order (NULL equals only NULL);
+   - each payment record contributes exactly once (checked through the strategy's own pre-aggregation rows; for `SUM(DISTINCT)` at order level, because SQL cannot attribute which equal payment survives);
+   - pre-aggregation row count per order is the expected fan-out;
+   - grand total in cents equals the source total.
+   An offsetting error that preserves the grand total still fails, because amounts are checked order by order.
+4. **Trace** shows, for one order, the source CSV row numbers, the joined item × payment pairs (bounded and disclosed when truncated), and how each strategy counts every payment.
+
+Strategies compared:
+
+| Key | What it does |
+|---|---|
+| `naive_join` (baseline) | `orders LEFT JOIN items LEFT JOIN payments`, then `SUM(p.cents)` |
+| `distinct_amounts` | Same join with `SUM(DISTINCT p.cents)` — loses legitimate equal-amount payments |
+| `group_children` | Each child table summarized by `order_id` before joining — every payment and item contributes once |
+
+## Export
+
+Export unlocks only when the selected strategy passes every check on the current input. The bundle is a zip with fixed names:
+
+- `repaired.sql` — input table schema, the exact executed strategy query as a view named `reported`, and replay notes;
+- `assert_conservation.sql` — a query that returns **zero rows** when every order in `reported` equals the sum of its raw payment records (computed from `payments` directly, so a broken repair fails it);
+- `reconciliation_report.json` — contract, input counts and mapping, warnings, strategy, timings, every check and its sample IDs, affected-order count, replay steps, version;
+- `affected_orders.csv` — one line per order whose total was wrong in the original naive report, with the source, original and repaired totals. Untrusted text cells are formula-escaped for spreadsheets.
+
+Replay in a fresh DuckDB:
+
+```sql
+.read repaired.sql
+-- load your CSVs into orders / items / payments
+.read assert_conservation.sql   -- zero rows = reconciled
+```
+
+## Optional Nexus Auto advice
+
+The advisor is off unless you tick the consent checkbox (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose a prewritten plan (`group_children`, `distinct_amounts`, `payments_only`, `ask_user`), never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.
+
+## Evaluation
+
+```sh
+cd api
+uv run --locked python -m rowflow.evaluate            # bundled fixtures
+uv run --locked python -m rowflow.evaluate --data ../data/olist_extracted --runs 5
+uv run --locked python -m rowflow.evaluate --json
+```
+
+The command reports the input profile, hardware, dependency versions, cold ingest/reference/load timings, per-strategy cold and median warm SQL timings, mismatch counts and failed checks. Model latency is not measured by the evaluator.
+
+**Measured on this machine** (Windows 11, 14 CPUs, Python 3.12.10, DuckDB 1.5.6, RowFlow 0.2.0), reproduced by the shipping code:
+
+| Input | Orders | Item rows | Payment records | Joined rows | Source total | Naive join | Distinct amounts | Group by order |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Bundled `basic` fixture | 5 | 7 | 6 | 11 | R$703.68 | +R$656.78 · 2 orders wrong | −R$239.39 · 1 order wrong | R$0.00 · passes |
+| [Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) sample | 99,441 | 112,650 | 103,886 | 118,434 | R$16,008,872.12 | +R$4,461,854.54 · 9,802 orders wrong | −R$17,869.28 · 282 orders wrong | R$0.00 · passes |
+
+On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.3 s DuckDB load; each strategy query took about 0.65 s cold and 0.64–0.67 s warm (median of 5). The Olist figures reproduce an earlier independent SQLite check of the same join error; the Olist CSVs are not included in this repository. That dataset is CC BY-NC-SA 4.0; review its license and the event rules before using it or its figures.
+
+## API
+
+| Operation | Purpose |
+|---|---|
+| `GET /api/health`, `GET /api/sample` | Liveness and the synthetic demonstration |
+| `POST /api/runs/preview` | Header-only column-mapping check before analysis |
+| `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency`) → 201 run summary and baseline |
+| `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, `cursor`, `limit` ≤ 100) |
+| `GET /api/runs/{id}/orders/{key}` | One order trace by opaque key |
+| `POST /api/runs/{id}/compare` | Run and verify strategies (`{"strategies": [...], "advice": false}`) |
+| `GET /api/runs/{id}/export?strategy=...` | Export zip for a passing strategy |
+| `DELETE /api/runs/{id}` | Discard the run and its connection |
+
+Runs live in memory only, in a bounded store (8 runs, 30-minute idle expiry, 410 on expiry, 413 on size limits, 422 on invalid input, 409 when verification or export is blocked). Errors are structured with row/column hints and never include tracebacks or raw cell contents.
+
+## Known limits
+
+- Localhost, single worker, no accounts or tenancy; do not expose it as a public upload service.
+- One metric and one currency (BRL); an intentional item-level report needs a different contract.
+- The export assertion guards the `reported` view against a broken query; it does not detect tampering with the input tables themselves.
+- `SUM(DISTINCT)` attribution is shown by payment row order; SQL itself does not say which equal payment survives.
+- Expired-run memory covers the most recently expired runs; older IDs return 404.
+
+## Check the code
 
 ```sh
 cd api
@@ -46,4 +158,8 @@ cd ../web
 npm run build
 ```
 
-The initial project structure and synthetic demonstration were prepared with OpenAI Codex.
+## Attribution
+
+- The initial project structure, synthetic demonstration and an independent SQLite feasibility check were prepared with OpenAI Codex before the event build; the implementation, tests, UI, export and evaluation were developed in Claude Code sessions routed through Fireworks Nexus Auto.
+- Fixtures under `api/fixtures/` are original, invented data.
+- The [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) is referenced for the measured figures above and is not redistributed here.

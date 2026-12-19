@@ -12,8 +12,9 @@ from typing import Annotated
 from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
-from . import engine, reports
+from . import advisor, engine, exports, reports
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
 from .ingestion import MAX_FILE_BYTES, ingest, preview_mapping
 from .reference import build_reference
@@ -29,7 +30,7 @@ from .schemas import (
     StrategyKey,
     TraceOut,
 )
-from .strategies import BASELINE
+from .strategies import BASELINE, STRATEGIES
 
 log = logging.getLogger("rowflow")
 
@@ -191,7 +192,7 @@ def get_order(run_id: str, key: str) -> TraceOut:
 
 
 @app.post("/api/runs/{run_id}/compare", response_model=CompareOut)
-def compare(run_id: str, body: CompareRequest) -> CompareOut:
+async def compare(run_id: str, body: CompareRequest) -> CompareOut:
     run = store.get(run_id)
     if run.blocked == "orphan_children":
         raise RunBlocked(
@@ -200,8 +201,44 @@ def compare(run_id: str, body: CompareRequest) -> CompareOut:
             warnings=[w for w in run.warnings if w["kind"] == "orphan_children"],
         )
     unique = list(dict.fromkeys(body.strategies))
-    results = [reports.execute_strategy(run, key) for key in unique]
-    return CompareOut(results=results, advisory=None)
+    results = await run_in_threadpool(
+        lambda: [reports.execute_strategy(run, key) for key in unique]
+    )
+    advisory = None
+    if body.advice:
+        with run.lock:
+            calls_made = run.advice_calls
+        advisory = await advisor.request_advice(run.reference, calls_made)
+        if advisory.status != "rate_limited":
+            with run.lock:
+                run.advice_calls += 1
+        # A proposed plan is only ever a built-in template, executed and
+        # verified locally like any other strategy.
+        if (
+            advisory.status == "ok"
+            and advisory.plan in STRATEGIES
+            and advisory.plan not in unique
+        ):
+            proposed = await run_in_threadpool(
+                reports.execute_strategy, run, advisory.plan
+            )
+            results.append({**proposed, "provenance": "model_suggested"})
+    return CompareOut(results=results, advisory=advisory)
+
+
+@app.get("/api/runs/{run_id}/export")
+def export_run(run_id: str, strategy: str) -> Response:
+    run = store.get(run_id)
+    if strategy not in STRATEGIES:
+        raise InvalidInput(
+            "unknown strategy", field="strategy", expected=list(STRATEGIES)
+        )
+    filename, blob = exports.build_export(run, strategy)
+    return Response(
+        content=blob,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.delete("/api/runs/{run_id}", status_code=204)
