@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rowflow": {
+      "command": "uv",
+      "args": ["run", "--locked", "--project", "api", "python", "-m", "rowflow.mcp_server"]
+    }
+  }
+}
