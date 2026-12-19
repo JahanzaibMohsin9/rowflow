@@ -12,8 +12,11 @@ from pathlib import Path
 
 import pytest
 from conftest import FIXTURES
+from test_general_oracle import TINY_CONTRACT, TINY_FILES
+from test_general_sql import BROKEN_COALESCE
+from test_general_sql import GOOD as TINY_GOOD
 
-from rowflow import benchmark, check, custom_sql, replay
+from rowflow import benchmark, check, check_general, cli, custom_sql, replay
 from rowflow.strategies import STRATEGIES
 
 API_DIR = Path(__file__).resolve().parent.parent
@@ -237,3 +240,134 @@ def test_modules_run_with_python_dash_m_and_return_exit_codes(tmp_path):
         cwd=API_DIR, capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert usage.returncode == 2
+
+
+# --------------------------------------------- general-mode CLI and replay
+
+
+def write_tiny(tmp_path: Path):
+    paths = {}
+    for name, content in TINY_FILES.items():
+        path = tmp_path / name
+        path.write_bytes(content)
+        paths[name[:-4]] = path
+    contract = tmp_path / "contract.json"
+    contract.write_text(json.dumps(TINY_CONTRACT), encoding="utf-8")
+    query = tmp_path / "report.sql"
+    query.write_text(TINY_GOOD, encoding="utf-8")
+    broken = tmp_path / "broken.sql"
+    broken.write_text(BROKEN_COALESCE, encoding="utf-8")
+    return paths, contract, query, broken
+
+
+def table_args(paths: dict[str, Path]) -> list[str]:
+    args: list[str] = []
+    for name, path in paths.items():
+        args += ["--table", f"{name}={path}"]
+    return args
+
+
+def test_check_general_preset_catches_every_broken_preset(capsys):
+    assert check_general.main(["--preset", "saas_arr", "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["target"] == "presets" and summary["passed"] is True
+    assert [p["preset"] for p in summary["presets"]] == [
+        "saas_where_on_left_join", "saas_sum_distinct_credits", "saas_coalesce_zero"
+    ]
+    assert all(p["passed"] is False for p in summary["presets"])
+    assert check_general.main(["--preset", "ad_roas"]) == 0
+    out = capsys.readouterr().out
+    assert "caught" in out and "PASS" in out and "roas_double_fanout" in out
+
+
+def test_check_general_contract_tables_pass_export_then_replay(tmp_path, capsys):
+    paths, contract, query, _broken = write_tiny(tmp_path)
+    bundle = tmp_path / "general.zip"
+    code = check_general.main([
+        "--contract", str(contract), *table_args(paths), "--query", str(query),
+        "--export", str(bundle),
+    ])
+    out = capsys.readouterr().out
+    assert code == 0 and "PASS" in out and "paid_invoice_cents: reported 2,550" in out
+    assert bundle.is_file()
+
+    # replay auto-detects the general bundle
+    assert replay.main([str(bundle), str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "PASS (0 failures)" in out
+    assert "accounts 3" in out and "paid_invoice_cents=2550" in out
+
+    # --break-one mutates the first non-NULL metric value: key 001, paid_invoice_cents 2000 -> 2001
+    assert replay.main([str(bundle), str(tmp_path), "--break-one", "--json"]) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["mode"] == "general"
+    assert summary["broken"] == {"grain_key": "001", "metric": "paid_invoice_cents", "was": 2000}
+    assert {"key": "001", "failure": "paid_invoice_cents differs from the source records"} in summary["failures"]
+    assert summary["passed"] is False
+
+
+def test_check_general_broken_query_reports_keys_and_drift(tmp_path, capsys):
+    paths, contract, _, broken = write_tiny(tmp_path)
+    code = check_general.main([
+        "--contract", str(contract), *table_args(paths), "--query", str(broken), "--json",
+    ])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 1 and summary["passed"] is False
+    assert summary["mismatch_total"] == 1
+    assert summary["totals"]["paid_invoice_cents"]["difference"] == 0  # balanced grand total
+    assert summary["failed_checks"] == [
+        "metric_per_key:paid_invoice_cents", "metric_per_key:credit_cents"
+    ]
+    assert summary["mismatches"][0]["grain_key"] == "003"
+    # text output
+    assert check_general.main([
+        "--contract", str(contract), *table_args(paths), "--query", str(broken),
+    ]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL     1 offending key(s)" in out and "003" in out
+
+
+def test_check_general_input_errors_exit_2(tmp_path, capsys):
+    _, contract, query, _ = write_tiny(tmp_path)
+    assert check_general.main(["--contract", str(contract), "--query", str(query)]) == 2  # no tables
+    assert check_general.main([
+        "--contract", str(contract), "--table", f"accounts={tmp_path / 'missing.csv'}",
+        "--query", str(query),
+    ]) == 2
+    assert check_general.main([
+        "--preset", "saas_arr", "--contract", str(contract), "--query", str(query),
+    ]) == 2
+    assert check_general.main(["--preset", "saas_arr", "--export", str(tmp_path / "x.zip")]) == 0
+    capsys.readouterr()
+
+
+def test_rowflow_console_entry_point_dispatches(tmp_path, capsys):
+    import os
+
+    assert cli.main(["--help"]) == 0
+    assert "check-general" in capsys.readouterr().out
+    assert cli.main(["check-general", "--preset", "health_claims"]) == 0
+    assert "claims_multi_hop_fanout" in capsys.readouterr().out
+    assert cli.main(["benchmark", "--out", str(tmp_path / "bench")]) == 0
+    assert (tmp_path / "bench" / "orders.csv").is_file()
+    assert cli.main(["nope"]) == 2
+    capsys.readouterr()
+
+    script = Path(sys.executable).parent / ("rowflow.exe" if os.name == "nt" else "rowflow")
+    if script.is_file():
+        done = subprocess.run(
+            [str(script), "replay", "--help"], capture_output=True, text=True,
+            encoding="utf-8", check=False,
+        )
+        assert done.returncode == 0 and "export.zip" in done.stdout
+
+
+def test_replay_still_replays_payment_bundles_unchanged(tmp_path, capsys):
+    bundle = tmp_path / "export.zip"
+    assert check.main([*fixture_args(), "--export", str(bundle)]) == 0
+    folder = copy_fixture("basic", tmp_path / "csv")
+    capsys.readouterr()
+    assert replay.main([str(bundle), str(folder), "--break-one"]) == 1
+    out = capsys.readouterr().out
+    assert "00042\tpayment total differs from the source records" in out
+    assert "--break-one: froze the report and changed order 00042" in out

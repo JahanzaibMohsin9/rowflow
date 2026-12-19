@@ -12,6 +12,19 @@ dependencies = [
     "python-multipart>=0.0.20",
 ]
 
+[project.scripts]
+rowflow = "rowflow.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = true
+
+[tool.uv.build-backend]
+module-root = ""
+
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.14,<1"]
 

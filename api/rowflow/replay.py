@@ -2,10 +2,17 @@
 
     uv run --locked python -m rowflow.replay <export.zip> <csv_dir> [--break-one]
 
-Executes the bundle's repaired.sql (tables + the `reported` view), then the
-ACTUAL generated load statements from it against <csv_dir>/orders.csv,
-items.csv and payments.csv (override with --orders/--items/--payments),
-then assert_conservation.sql. Prints the loaded counts and totals and
+Auto-detects the bundle kind from reconciliation_report.json:
+
+- payment mode (orders / items / payments): executes the bundle's
+  repaired.sql, the ACTUAL generated load statements against
+  <csv_dir>/orders.csv, items.csv and payments.csv (override with
+  --orders/--items/--payments), then assert_conservation.sql.
+- general any-table mode (`kind = general_conservation`): loads each table
+  from <csv_dir>/<table>.csv with the bundle's own generated INSERT ... FROM
+  read_csv statements, then runs its assert_conservation.sql (which also
+  checks metrics, NULL semantics and passthrough columns). --break-one adds
+  one scaled unit to the first non-NULL metric value of the first grain key. Prints the loaded counts and totals and
 either `PASS (0 failures)` (exit 0) or every failing (order_id, failure)
 row (exit 1). Usage or input errors exit 2.
 
@@ -19,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -42,8 +50,106 @@ def _bind_files(statement: str, files: dict[str, Path]) -> str:
     return statement
 
 
+def _general_load_statements(repaired: str) -> list[str]:
+    """The generated commented INSERT ... FROM read_csv statements of a
+    general-mode repaired.sql, uncommented and split into statements."""
+    body = [
+        line[len("--   ") :]
+        for line in repaired.splitlines()
+        if line.startswith("--   ")
+    ]
+    return [stmt.strip() for stmt in "\n".join(body).split(";") if stmt.strip()]
+
+
+def _replay_general(
+    bundle_path: Path,
+    report: dict,
+    repaired: str,
+    assertion: str,
+    csv_dir: Path,
+    break_one: bool,
+) -> tuple[int, dict]:
+    statements = _general_load_statements(repaired)
+    if not statements:
+        raise ValueError("general bundle has no load statements in repaired.sql")
+    contract = report.get("contract", {})
+    grain_key = contract.get("grain_key")
+    outputs = [m["output_col"] for m in contract.get("metrics", [])]
+    tables: list[str] = []
+    bound: list[str] = []
+    for stmt in statements:
+        table_match = re.search(r'INSERT INTO "([^"]+)"', stmt)
+        file_match = re.search(r"read_csv\('([^']+)'", stmt)
+        if not table_match or not file_match:
+            raise ValueError("unrecognised load statement in general bundle")
+        table = table_match.group(1)
+        path = csv_dir / file_match.group(1)
+        if not path.is_file():
+            raise ValueError(f"table CSV not found: {path}")
+        tables.append(table)
+        bound.append(stmt.replace(file_match.group(0), f"read_csv({_sql_path(path)}", 1))
+
+    db = duckdb.connect(":memory:")
+    try:
+        db.execute(repaired)
+        for stmt in bound:
+            db.execute(stmt)
+        counts = {
+            table: db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            for table in tables
+        }
+        broken = None
+        if break_one:
+            if not outputs or not grain_key:
+                raise ValueError("general bundle report has no metric columns")
+            out = outputs[0]
+            target = db.execute(
+                f'SELECT "{grain_key}", "{out}" FROM reported'
+                f' WHERE "{out}" IS NOT NULL ORDER BY "{grain_key}" LIMIT 1'
+            ).fetchone()
+            if target is None:
+                raise ValueError("--break-one needs at least one non-NULL metric value")
+            db.execute("CREATE TEMP TABLE frozen_report AS SELECT * FROM reported")
+            db.execute("DROP VIEW reported")
+            literal = "'" + str(target[0]).replace("'", "''") + "'"
+            db.execute(
+                "CREATE VIEW reported AS SELECT * REPLACE ("
+                f' CASE WHEN "{grain_key}" = {literal} THEN "{out}" + 1 ELSE "{out}" END'
+                f' AS "{out}") FROM frozen_report'
+            )
+            broken = {"grain_key": target[0], "metric": out, "was": int(target[1])}
+        reported = {
+            out: (
+                None
+                if (value := db.execute(f'SELECT SUM("{out}") FROM reported').fetchone()[0])
+                is None
+                else int(value)
+            )
+            for out in outputs
+        }
+        failures = [(row[0], row[1]) for row in db.execute(assertion).fetchall()]
+    except duckdb.Error as exc:
+        raise ValueError(f"DuckDB: {str(exc).splitlines()[0]}") from None
+    finally:
+        db.close()
+
+    summary = {
+        "mode": "general",
+        "bundle": str(bundle_path),
+        "counts": counts,
+        "reported": reported,
+        "broken": broken,
+        "failures": [{"key": k, "failure": f} for k, f in failures],
+        "passed": not failures,
+    }
+    return (EXIT_PASS if not failures else EXIT_FAIL), summary
+
+
 def replay(
-    bundle_path: Path, files: dict[str, Path], break_one: bool = False
+    bundle_path: Path,
+    files: dict[str, Path],
+    break_one: bool = False,
+    csv_dir: Path | None = None,
 ) -> tuple[int, dict]:
     """Returns (exit_code, summary). Raises ValueError for unusable input."""
     with zipfile.ZipFile(bundle_path) as bundle:
@@ -54,9 +160,14 @@ def replay(
         repaired = bundle.read("repaired.sql").decode("utf-8")
         assertion = bundle.read("assert_conservation.sql").decode("utf-8")
         currency = DEFAULT_CURRENCY
+        report: dict = {}
         if "reconciliation_report.json" in names:
             report = json.loads(bundle.read("reconciliation_report.json"))
             currency = report.get("contract", {}).get("currency", DEFAULT_CURRENCY)
+    if report.get("kind") == "general_conservation":
+        if csv_dir is None:
+            csv_dir = next(iter(files.values())).parent if files else Path(".")
+        return _replay_general(bundle_path, report, repaired, assertion, csv_dir, break_one)
     for role, path in files.items():
         if not path.is_file():
             raise ValueError(f"{role} CSV not found: {path}")
@@ -109,6 +220,26 @@ def replay(
 
 
 def _print(summary: dict) -> None:
+    if summary.get("mode") == "general":
+        print(f"bundle   {summary['bundle']}")
+        print("loaded   " + " · ".join(f"{t} {n:,}" for t, n in summary["counts"].items()))
+        print("reported " + " · ".join(f"{k}={v}" for k, v in summary["reported"].items()))
+        if summary["broken"]:
+            b = summary["broken"]
+            print(
+                f"--break-one: froze the report and changed {b['grain_key']} {b['metric']}"
+                f" from {b['was']} to {b['was'] + 1}"
+            )
+        failures = summary["failures"]
+        if not failures:
+            print("PASS (0 failures)")
+            return
+        print(f"FAIL ({len(failures):,} failure{'s' if len(failures) != 1 else ''})")
+        for row in failures[:FAILURE_PRINT_LIMIT]:
+            print(f"  {row['key']}\t{row['failure']}")
+        if len(failures) > FAILURE_PRINT_LIMIT:
+            print(f"  … {len(failures) - FAILURE_PRINT_LIMIT:,} more")
+        return
     cur = summary["currency"]
     c = summary["counts"]
     print(f"bundle   {summary['bundle']}")
@@ -158,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         "payments": args.csv_dir / args.payments,
     }
     try:
-        code, summary = replay(args.bundle, files, args.break_one)
+        code, summary = replay(args.bundle, files, args.break_one, csv_dir=args.csv_dir)
     except (ValueError, OSError, zipfile.BadZipFile) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
