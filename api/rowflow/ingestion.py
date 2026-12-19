@@ -224,6 +224,11 @@ def parse_orders(
             )
     except csv.Error as exc:
         raise TooLarge(f"orders file has an oversized field: {exc}", file="orders") from None
+    if not out:
+        raise InvalidInput(
+            "orders file has no data rows; there is nothing to reconcile",
+            file="orders",
+        )
     return mapping, out
 
 

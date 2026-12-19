@@ -23,7 +23,7 @@ def run_with(handler) -> advisor.Advisory:
     transport = httpx.MockTransport(handler)
     async def go():
         async with httpx.AsyncClient(transport=transport) as client:
-            return await advisor.request_advice(basic_reference(), 0, client=client)
+            return await advisor.request_advice(basic_reference(), client=client)
     return asyncio.run(go())
 
 
@@ -34,7 +34,7 @@ def provider_reply(content: str, model: str = "accounts/fireworks/models/test"):
 
 def test_no_key_returns_builtin_only(monkeypatch):
     monkeypatch.setattr(advisor, "load_api_key", lambda: None)
-    result = asyncio.run(advisor.request_advice(basic_reference(), 0))
+    result = asyncio.run(advisor.request_advice(basic_reference()))
     assert result.status == "unavailable"
     assert result.note == "Built-in checks only"
     assert result.plan is None
@@ -90,6 +90,7 @@ def test_malformed_and_unsafe_replies_are_rejected(monkeypatch):
     bad_replies = [
         "not json at all",
         '{"plan":"raw_sql","reason":"x","review":false}',
+        '{"plan":"payments_only","reason":"x","review":false}',  # no template exists
         '{"plan":"group_children","reason":"x","review":false,"sql":"DROP TABLE"}',
         '{"plan":"group_children","reason":"```sql SELECT * FROM orders```","review":false}',
         '{"plan":"group_children","reason":"<b>bold</b>","review":false}',
@@ -114,12 +115,6 @@ def test_timeout_and_provider_errors_degrade_cleanly(monkeypatch):
     assert run_with(lambda request: httpx.Response(500)).status == "error"
 
 
-def test_per_run_limit():
-    ref = basic_reference()
-    result = asyncio.run(advisor.request_advice(ref, advisor.PER_RUN_LIMIT))
-    assert result.status == "rate_limited"
-
-
 def test_compare_without_key_still_verifies_locally(client, monkeypatch):
     monkeypatch.setattr(advisor, "load_api_key", lambda: None)
     run = post_run(client, "basic").json()
@@ -139,7 +134,7 @@ def test_compare_without_key_still_verifies_locally(client, monkeypatch):
 def test_compare_runs_model_suggested_plan_locally(client, monkeypatch):
     from rowflow import main
 
-    async def fake_advice(ref, calls_made):
+    async def fake_advice(ref):
         return advisor.Advisory(
             status="ok",
             plan="group_children",
@@ -150,6 +145,7 @@ def test_compare_runs_model_suggested_plan_locally(client, monkeypatch):
         )
 
     monkeypatch.setattr(main.advisor, "request_advice", fake_advice)
+    monkeypatch.setattr(advisor, "load_api_key", lambda: "test-key-not-real")
     run = post_run(client, "basic").json()
     response = client.post(
         f"/api/runs/{run['run_id']}/compare",
@@ -157,7 +153,96 @@ def test_compare_runs_model_suggested_plan_locally(client, monkeypatch):
     )
     body = response.json()
     assert body["advisory"]["status"] == "ok"
+    assert body["advisory"]["executed"] is True
     results = {r["strategy"]: r for r in body["results"]}
     assert results["group_children"]["provenance"] == "model_suggested"
     assert results["group_children"]["passed"] is True  # verified locally
     assert results["distinct_amounts"]["provenance"] == "built_in"
+
+
+def test_ask_user_executes_nothing(client, monkeypatch):
+    from rowflow import main
+
+    async def fake_advice(ref):
+        return advisor.Advisory(
+            status="ok",
+            plan="ask_user",
+            reason="Counts are ambiguous; confirm the intended grain.",
+            review=True,
+            model="accounts/fireworks/models/test",
+            elapsed_ms=30,
+        )
+
+    monkeypatch.setattr(main.advisor, "request_advice", fake_advice)
+    monkeypatch.setattr(advisor, "load_api_key", lambda: "test-key-not-real")
+    run = post_run(client, "basic").json()
+    response = client.post(
+        f"/api/runs/{run['run_id']}/compare",
+        json={"strategies": ["naive_join"], "advice": True},
+    )
+    body = response.json()
+    advisory = body["advisory"]
+    assert advisory["needs_clarification"] is True
+    assert advisory["executed"] is False
+    assert "clarification" in advisory["note"]
+    assert [r["strategy"] for r in body["results"]] == ["naive_join"]
+
+
+def test_per_run_quota_blocks_extra_calls(client, monkeypatch):
+    from rowflow import main
+
+    calls = {"n": 0}
+
+    async def counting_advice(ref):
+        calls["n"] += 1
+        return advisor.Advisory(status="ok", plan="group_children", reason="r", review=False)
+
+    monkeypatch.setattr(main.advisor, "request_advice", counting_advice)
+    monkeypatch.setattr(advisor, "load_api_key", lambda: "test-key-not-real")
+    run = post_run(client, "basic").json()
+    for _ in range(advisor.PER_RUN_LIMIT):
+        response = client.post(
+            f"/api/runs/{run['run_id']}/compare",
+            json={"strategies": ["naive_join"], "advice": True},
+        )
+        assert response.json()["advisory"]["status"] == "ok"
+    assert calls["n"] == advisor.PER_RUN_LIMIT
+    response = client.post(
+        f"/api/runs/{run['run_id']}/compare",
+        json={"strategies": ["naive_join"], "advice": True},
+    )
+    assert response.json()["advisory"]["status"] == "rate_limited"
+    assert calls["n"] == advisor.PER_RUN_LIMIT  # no extra provider call
+
+
+def test_simultaneous_advice_cannot_overspend(client, monkeypatch):
+    """Two concurrent compare requests with a quota of one: exactly one
+    provider call may happen in total."""
+    from httpx import ASGITransport, AsyncClient
+
+    from rowflow import main
+
+    calls = {"n": 0}
+
+    async def slow_advice(ref):
+        calls["n"] += 1
+        await asyncio.sleep(0.2)
+        return advisor.Advisory(status="ok", plan="group_children", reason="r", review=False)
+
+    monkeypatch.setattr(main.advisor, "request_advice", slow_advice)
+    monkeypatch.setattr(advisor, "load_api_key", lambda: "test-key-not-real")
+    monkeypatch.setattr(main.advisor, "PER_RUN_LIMIT", 1)
+    run = post_run(client, "basic").json()
+
+    async def two_at_once():
+        transport = ASGITransport(app=main.app)
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            payload = {"strategies": ["naive_join"], "advice": True}
+            first = c.post(f"/api/runs/{run['run_id']}/compare", json=payload)
+            second = c.post(f"/api/runs/{run['run_id']}/compare", json=payload)
+            responses = await asyncio.gather(first, second)
+        return [r.json()["advisory"]["status"] for r in responses]
+
+    statuses = asyncio.run(two_at_once())
+    assert calls["n"] == 1  # the reserved quota allowed exactly one call
+    assert sorted(statuses) == ["ok", "rate_limited"]

@@ -9,6 +9,7 @@ import base64
 import binascii
 import json
 import time
+from itertools import islice
 from typing import Any
 
 from .engine import LineageRow, ResultRow, query
@@ -22,6 +23,12 @@ from .verify import verify_result
 PAGE_MAX = 100
 PAIR_LIMIT = 400
 FILTERS = ("all", "changed", "missing", "equal_payments")
+
+
+def _query_rows(run: Run, strategy: Strategy) -> list[ResultRow]:
+    """Execute a strategy's result query on the run's connection (locked)."""
+    with run.lock:
+        return [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in query(run.db, strategy.sql)]
 
 
 def execute_strategy(run: Run, key: str) -> dict[str, Any]:
@@ -59,15 +66,20 @@ def execute_strategy(run: Run, key: str) -> dict[str, Any]:
         "passed": all(c["passed"] for c in checks),
     }
     run.results[key] = report
+    run.row_cache.setdefault(key, {row[0]: row for row in rows})
     return report
 
 
 def strategy_rows(run: Run, key: str) -> dict[str, ResultRow]:
-    """Result rows for a strategy keyed by order id (executes if needed)."""
-    strategy = get_strategy(key)
-    with run.lock:
-        rows = [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in query(run.db, strategy.sql)]
-    return {row[0]: row for row in rows}
+    """Result rows for a strategy keyed by order id. Cached per run, so a
+    trace or a paged listing never re-runs a full scan it already has."""
+    cached = run.row_cache.get(key)
+    if cached is not None:
+        return cached
+    rows = _query_rows(run, get_strategy(key))
+    keyed = {row[0]: row for row in rows}
+    run.row_cache[key] = keyed
+    return keyed
 
 
 def available_strategies() -> list[dict[str, str]]:
@@ -138,6 +150,7 @@ def orders_page(
     filter_name: str,
     limit: int,
     cursor: str | None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     if strategy_key not in STRATEGIES:
         raise InvalidInput(
@@ -145,6 +158,7 @@ def orders_page(
         )
     if filter_name not in FILTERS:
         raise InvalidInput("unknown filter", field="filter", expected=list(FILTERS))
+    needle = (search or "").strip().lower()
     rows = strategy_rows(run, strategy_key)
     entries: list[dict[str, Any]] = []
     changed = 0
@@ -157,7 +171,17 @@ def orders_page(
             (reported is None and expected is None) or reported == expected
         )
         if is_changed:
-            changed += 1
+            changed += 1  # counted across ALL orders, before any filtering
+        if filter_name == "changed" and not is_changed:
+            continue
+        # Missing records: no item rows OR no payment records, matching the
+        # review warnings.
+        if filter_name == "missing" and facts.item_count > 0 and expected is not None:
+            continue
+        if filter_name == "equal_payments" and not facts.equal_amounts:
+            continue
+        if needle and needle not in facts.order_id.lower():
+            continue
         entry = {
             "key": run.order_key(facts.order_id),
             "order_id": facts.order_id,
@@ -172,12 +196,6 @@ def orders_page(
             "changed": is_changed,
             "_sort": (-(abs(diff) if diff is not None else 0), facts.order_id),
         }
-        if filter_name == "changed" and not is_changed:
-            continue
-        if filter_name == "missing" and expected is not None:
-            continue
-        if filter_name == "equal_payments" and not facts.equal_amounts:
-            continue
         entries.append(entry)
 
     entries.sort(key=lambda e: e["_sort"])
@@ -201,6 +219,7 @@ def orders_page(
     return {
         "strategy": strategy_key,
         "filter": filter_name,
+        "search": needle or None,
         "total": len(entries),
         "mismatch_count": changed,
         "orders": page,
@@ -253,15 +272,22 @@ def order_trace(run: Run, key: str) -> dict[str, Any]:
     pair_count = facts.joined_rows
     items = facts.item_ids or [None]
     pays = facts.payments or [None]
-    pairs = [
-        {
-            "item_id": item_id,
-            "payment_id": rec.payment_id if rec is not None else None,
-        }
-        for item_id in items
-        for rec in pays
-    ]
-    truncated = len(pairs) > PAIR_LIMIT
+    # Build at most PAIR_LIMIT pairs; truncation comes from the precomputed
+    # fan-out count, never from materializing the whole product.
+    pairs = list(
+        islice(
+            (
+                {
+                    "item_id": item_id,
+                    "payment_id": rec.payment_id if rec is not None else None,
+                }
+                for item_id in items
+                for rec in pays
+            ),
+            PAIR_LIMIT,
+        )
+    )
+    truncated = pair_count > PAIR_LIMIT
     return {
         "key": key,
         "order_id": order_id,
@@ -278,7 +304,7 @@ def order_trace(run: Run, key: str) -> dict[str, Any]:
         },
         "join": {
             "pair_count": pair_count,
-            "pairs": pairs[:PAIR_LIMIT],
+            "pairs": pairs,
             "truncated": truncated,
         },
         "plans": [

@@ -88,22 +88,22 @@ Strategies compared:
 
 Export unlocks only when the selected strategy passes every check on the current input. The bundle is a zip with fixed names:
 
-- `repaired.sql` — input table schema, the exact executed strategy query as a view named `reported`, and replay notes;
-- `assert_conservation.sql` — a query that returns **zero rows** when every order in `reported` equals the sum of its raw payment records (computed from `payments` directly, so a broken repair fails it);
+- `repaired.sql` — input table schema, a runnable load example using the column names detected in this import (IDs read as `VARCHAR` so leading zeros survive, amounts converted exactly to integer cents), the exact executed strategy query as a view named `reported`, and replay notes;
+- `assert_conservation.sql` — returns **zero rows** only when the `reported` view is correct: exactly one row per source order, each order's total equal to the sum of its raw payment records (missing payments stay NULL, never zero), and matching payment counts. The expectation is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report — including a dropped order with no payments — fails and names the order and the reason. An empty report or empty input also fails instead of passing vacuously;
 - `reconciliation_report.json` — contract, input counts and mapping, warnings, strategy, timings, every check and its sample IDs, affected-order count, replay steps, version;
-- `affected_orders.csv` — one line per order whose total was wrong in the original naive report, with the source, original and repaired totals. Untrusted text cells are formula-escaped for spreadsheets.
+- `affected_orders.csv` — one line per order whose total was wrong in the original naive report, with the source, original and repaired totals. Written with RFC-4180 quoting (commas, quotes and newlines inside IDs stay in one field) and formula-neutralized for spreadsheets.
 
 Replay in a fresh DuckDB:
 
 ```sql
 .read repaired.sql
--- load your CSVs into orders / items / payments
+-- load your CSVs into orders / items / payments (example INSERTs are in repaired.sql)
 .read assert_conservation.sql   -- zero rows = reconciled
 ```
 
 ## Optional Nexus Auto advice
 
-The advisor is off unless you tick the consent checkbox (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose a prewritten plan (`group_children`, `distinct_amounts`, `payments_only`, `ask_user`), never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.
+The advisor is off unless you tick the consent checkbox (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose `group_children`, `distinct_amounts` or `ask_user` (a request for clarification that executes nothing) — never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy; the response distinguishes a recommendation, an executed strategy and a clarification request. The per-run call quota is reserved before the provider request, so simultaneous requests cannot overspend. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.
 
 ## Evaluation
 
@@ -132,7 +132,7 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | `GET /api/health`, `GET /api/sample` | Liveness and the synthetic demonstration |
 | `POST /api/runs/preview` | Header-only column-mapping check before analysis |
 | `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency`) → 201 run summary and baseline |
-| `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, `cursor`, `limit` ≤ 100) |
+| `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, server-side `search` on order IDs, `cursor`, `limit` ≤ 100). `missing` covers orders without item rows **and** orders without payment records; `total` is the filtered count, `mismatch_count` the strategy-wide count |
 | `GET /api/runs/{id}/orders/{key}` | One order trace by opaque key |
 | `POST /api/runs/{id}/compare` | Run and verify strategies (`{"strategies": [...], "advice": false}`) |
 | `GET /api/runs/{id}/export?strategy=...` | Export zip for a passing strategy |
@@ -155,11 +155,12 @@ cd api
 uv run --locked pytest -q
 uv run --locked ruff check .
 cd ../web
+npm test
 npm run build
 ```
 
 ## Attribution
 
-- The initial project structure, synthetic demonstration and an independent SQLite feasibility check were prepared with OpenAI Codex before the event build; the implementation, tests, UI, export and evaluation were developed in Claude Code sessions routed through Fireworks Nexus Auto.
+- Earlier on 19 December 2026 (during the build week), OpenAI Codex assisted with research, planning, an independent SQLite feasibility check and the initial scaffold. The implementation, tests, UI, export and evaluation were then developed in Claude Code sessions routed through Fireworks Nexus Auto. All verification, comparison and export logic is deterministic and runs locally; the model suggestion path is optional, off by default, and never approves a result.
 - Fixtures under `api/fixtures/` are original, invented data.
 - The [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) is referenced for the measured figures above and is not redistributed here.

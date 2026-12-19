@@ -1,11 +1,13 @@
 // The investigation view for one imported run: overview, strategy
-// comparison, evidence list and inline order trace.
+// comparison, evidence list and a pinned order trace that survives
+// strategy switches, filter changes and reordering.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronRight,
   Code2,
+  Copy,
   Download,
   GitCompare,
   Loader2,
@@ -34,7 +36,7 @@ import type {
   StrategyKey,
   StrategyReport,
 } from "./types";
-import { centsValue, fmt, fmtInt, fmtSigned } from "./format";
+import { fmt, fmtInt, fmtSigned } from "./format";
 
 const ALL: StrategyKey[] = ["naive_join", "distinct_amounts", "group_children"];
 const FILTERS: { key: string; label: string }[] = [
@@ -81,6 +83,20 @@ function CheckList({ checks }: { checks: CheckResult[] }) {
   );
 }
 
+function joinRowCount(run: RunCreated, strategyKey: string): number {
+  // The naive and distinct plans actually build the fanned-out join;
+  // grouped summarizes each child first, so it only touches one row per order.
+  return strategyKey === "group_children"
+    ? run.counts.orders
+    : run.counts.estimated_joined_rows;
+}
+
+const FLOW_NOTE: Record<string, string> = {
+  naive_join: "payments repeat per item",
+  distinct_amounts: "equal amounts collapse",
+  group_children: "one row per order",
+};
+
 function Flow({
   run,
   report,
@@ -90,15 +106,15 @@ function Flow({
   report: StrategyReport;
   onPickProblem: () => void;
 }) {
-  const joined = run.counts.estimated_joined_rows;
-  const inflated = report.checks.find((c) => c.name === "amount_per_order");
+  const joined = joinRowCount(run, report.strategy);
   const problem = !report.passed;
+  const inflated = report.checks.find((c) => c.name === "amount_per_order");
   return (
     <svg
       className="flow"
       viewBox="0 0 660 132"
       role="img"
-      aria-label={`Payment records to joined report flow: ${run.source.payment_records} payment records, ${joined} joined rows, reported total ${fmt(report.totals.reported_cents)}`}
+      aria-label={`Payment records to report flow: ${run.source.payment_records} payment records, ${joined} joined rows, reported total ${fmt(report.totals.reported_cents)}`}
     >
       <rect x="8" y="30" width="190" height="72" rx="10" className="flow-box" />
       <text x="103" y="52" textAnchor="middle" className="flow-title">
@@ -127,10 +143,10 @@ function Flow({
         {report.label}
       </text>
       <text x="343" y="72" textAnchor="middle" className="flow-count">
-        {fmtInt(joined)} → {fmtInt(report.totals.orders_reported)} rows
+        {fmtInt(joined)} join rows
       </text>
       <text x="343" y="92" textAnchor="middle" className="flow-note">
-        {problem ? "rows repeated per item" : "one row per order"}
+        {FLOW_NOTE[report.strategy] ?? ""}
       </text>
 
       <line x1="428" y1="66" x2="476" y2="66" className="flow-arrow" />
@@ -165,6 +181,51 @@ function Flow({
   );
 }
 
+function AdvisoryPanel({ advisory }: { advisory: Advisory }) {
+  const planLabels: Record<string, string> = {
+    group_children: "group each child table by order",
+    distinct_amounts: "sum distinct amounts",
+    ask_user: "clarification",
+  };
+  if (advisory.status !== "ok") {
+    return (
+      <p className="advisory off" role="status">
+        <Sparkles size={14} /> {advisory.note} (advisor {advisory.status}; no
+        suggestion applied, built-in checks stand)
+      </p>
+    );
+  }
+  if (advisory.needs_clarification) {
+    return (
+      <p className="advisory" role="status">
+        <Sparkles size={14} />
+        <span>
+          Nexus Auto asks for clarification instead of proposing a query —{" "}
+          {advisory.reason}
+          {advisory.review ? " (needs review)" : ""}.{" "}
+          <small>
+            {advisory.model} · {advisory.elapsed_ms} ms · nothing was executed
+          </small>
+        </span>
+      </p>
+    );
+  }
+  return (
+    <p className="advisory" role="status">
+      <Sparkles size={14} />
+      <span>
+        Nexus Auto suggests <b>{planLabels[advisory.plan ?? ""] ?? advisory.plan}</b> —{" "}
+        {advisory.reason}
+        {advisory.review ? " (needs review)" : ""}.{" "}
+        <small>
+          {advisory.model} · {advisory.elapsed_ms} ms · suggestion only; the plan
+          ran locally and local checks decide validity
+        </small>
+      </span>
+    </p>
+  );
+}
+
 export default function RunView({
   run,
   onReset,
@@ -182,14 +243,18 @@ export default function RunView({
   const [page, setPage] = useState<OrdersPage | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [search, setSearch] = useState("");
+  const [searchApplied, setSearchApplied] = useState("");
   const [listError, setListError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState<StrategyKey | "all" | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [adviceConsent, setAdviceConsent] = useState(false);
   const [advisory, setAdvisory] = useState<Advisory | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [trace, setTrace] = useState<OrderTrace | null>(null);
+  const [traceError, setTraceError] = useState(false);
+  const [traceAttempt, setTraceAttempt] = useState(0);
+  const [copied, setCopied] = useState(false);
   const seq = useRef(0);
 
   const report = reports[strategy];
@@ -200,7 +265,13 @@ export default function RunView({
       setLoading(true);
       setListError(null);
       try {
-        const result = await fetchOrders(run.run_id, strategy, filter, cursor);
+        const result = await fetchOrders(
+          run.run_id,
+          strategy,
+          filter,
+          cursor,
+          searchApplied || null
+        );
         if (id !== seq.current) return; // a newer request superseded this one
         setPage(result);
         setOrders((prev) => (replace ? result.orders : [...prev, ...result.orders]));
@@ -215,37 +286,51 @@ export default function RunView({
         if (id === seq.current) setLoading(false);
       }
     },
-    [run.run_id, strategy, filter]
+    [run.run_id, strategy, filter, searchApplied]
   );
 
+  // Filter, strategy or search changes always restart the listing from the
+  // first page — a stale cursor must never carry over.
   useEffect(() => {
     setOrders([]);
     setPage(null);
     load(null, true);
   }, [load]);
 
+  // Debounce the search box; the server filters before pagination.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchApplied(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   useEffect(() => {
     setTrace(null);
+    setTraceError(false);
+    setCopied(false);
     if (!selected) return;
     let live = true;
     fetchTrace(run.run_id, selected)
       .then((t) => live && setTrace(t))
-      .catch(() => live && setTrace(null));
+      .catch(() => {
+        if (live) {
+          setTrace(null);
+          setTraceError(true);
+        }
+      });
     return () => {
       live = false;
     };
-  }, [run.run_id, selected]);
+  }, [run.run_id, selected, traceAttempt]);
 
-  async function runCompare() {
-    setComparing(true);
+  async function compute(keys: StrategyKey[], scope: StrategyKey | "all") {
+    setComparing(scope);
     setCompareError(null);
     try {
-      const result = await compareRun(run.run_id, ALL, adviceConsent);
+      const result = await compareRun(run.run_id, keys, false);
       setReports((prev) => ({
         ...prev,
         ...Object.fromEntries(result.results.map((r) => [r.strategy, r])),
       }));
-      setAdvisory(result.advisory);
     } catch (e) {
       setCompareError(
         e instanceof ApiFailure
@@ -253,8 +338,37 @@ export default function RunView({
           : "Comparison failed. Check the local API."
       );
     } finally {
-      setComparing(false);
+      setComparing(null);
     }
+  }
+
+  async function runCompare() {
+    setComparing("all");
+    setCompareError(null);
+    try {
+      const result = await compareRun(run.run_id, ALL, adviceConsent);
+      setReports((prev) => ({
+        ...prev,
+        ...Object.fromEntries(result.results.map((r) => [r.strategy, r])),
+      }));
+      if (result.advisory) setAdvisory(result.advisory);
+    } catch (e) {
+      setCompareError(
+        e instanceof ApiFailure
+          ? e.body.message
+          : "Comparison failed. Check the local API."
+      );
+    } finally {
+      setComparing(null);
+    }
+  }
+
+  // Selecting a strategy that has not been compared yet computes it locally
+  // on demand — a deterministic, free request. Controls stay mounted; the
+  // previous result stays available if the request fails.
+  function selectStrategy(key: StrategyKey) {
+    setStrategy(key);
+    if (!reports[key]) void compute([key], key);
   }
 
   function reset() {
@@ -262,16 +376,19 @@ export default function RunView({
     onReset();
   }
 
-  const visible = orders.filter((o) =>
-    search.trim() === ""
-      ? true
-      : o.order_id.toLowerCase().includes(search.trim().toLowerCase())
-  );
+  async function copyOrderId() {
+    if (!trace) return;
+    try {
+      await navigator.clipboard.writeText(trace.order_id);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   const source = run.source;
-  const diff = report
-    ? centsValue(report.totals.reported_cents)! -
-      centsValue(source.payment_cents)!
-    : 0;
+  const selectedEntry = orders.find((o) => o.key === selected);
 
   return (
     <main>
@@ -314,54 +431,124 @@ export default function RunView({
         </span>
       </section>
 
+      <div className="plans compare-bar" role="group" aria-label="SQL strategy">
+        {ALL.map((key) => {
+          const r = reports[key];
+          const meta = run.strategies.find((s) => s.key === key)!;
+          return (
+            <button
+              key={key}
+              aria-pressed={key === strategy}
+              className={r ? (r.passed ? "has-pass" : "has-fail") : ""}
+              onClick={() => selectStrategy(key)}
+            >
+              {meta.label}
+              <small>
+                {comparing === key
+                  ? "computing…"
+                  : r
+                    ? r.passed
+                      ? "✓ reconciled"
+                      : fmtSigned(r.totals.difference_cents)
+                    : "not compared"}
+              </small>
+            </button>
+          );
+        })}
+        <button
+          className="primary"
+          disabled={comparing !== null || run.blocked !== null}
+          onClick={runCompare}
+          title={
+            run.blocked ? "Blocked: orphan child rows in this input" : undefined
+          }
+        >
+          {comparing === "all" ? (
+            <Loader2 className="spin" size={16} />
+          ) : (
+            <GitCompare size={16} />
+          )}
+          {comparing === "all" ? "Comparing…" : "Compare all strategies"}
+        </button>
+        {compareError && <span className="inline-error">{compareError}</span>}
+      </div>
+      <label className="consent">
+        <input
+          type="checkbox"
+          checked={adviceConsent}
+          onChange={(e) => setAdviceConsent(e.target.checked)}
+        />
+        <span>
+          Ask Nexus Auto for a suggestion — sends aggregate table counts
+          only, no order ids or rows. Optional; built-in checks always run.
+        </span>
+      </label>
+      {advisory && <AdvisoryPanel advisory={advisory} />}
+
+      {selected && (
+        <section className="panel pinned" aria-label="Pinned order trace">
+          <div className="panel-title">
+            <h2>
+              Order trace · <span className="mono wrap-anywhere">{trace?.order_id ?? "…"}</span>
+            </h2>
+            <div className="title-actions">
+              <button className="ghost" onClick={copyOrderId} disabled={!trace}>
+                <Copy size={14} /> {copied ? "Copied" : "Copy id"}
+              </button>
+              <button className="ghost" onClick={() => setSelected(null)}>
+                <X size={14} /> Unpin
+              </button>
+            </div>
+          </div>
+          {traceError ? (
+            <p className="foot bad" role="alert">
+              <TriangleAlert size={14} /> Could not load the trace.{" "}
+              <button className="ghost" onClick={() => setTraceAttempt((a) => a + 1)}>
+                Retry
+              </button>
+            </p>
+          ) : (
+            <Trace trace={trace} strategy={strategy} />
+          )}
+        </section>
+      )}
+
+      {!report && (
+        <section className="panel" role="status">
+          <div className="panel-title">
+            <h2>
+              {comparing
+                ? "Computing locally…"
+                : "Nothing compared for this strategy yet"}
+            </h2>
+          </div>
+          <p className="foot">
+            {comparing === strategy ? (
+              <>
+                <Loader2 className="spin" size={14} /> Running the{" "}
+                {run.strategies.find((s) => s.key === strategy)?.label} query
+                locally and checking it against the independent reference. No
+                model call is involved.
+              </>
+            ) : compareError ? (
+              <>
+                {compareError}{" "}
+                <button className="ghost" onClick={() => compute([strategy], strategy)}>
+                  Retry
+                </button>
+              </>
+            ) : (
+              <>
+                Select a strategy above to compute it locally, or use{" "}
+                <b>Compare all strategies</b>.
+              </>
+            )}
+          </p>
+        </section>
+      )}
+
       {report && (
         <>
-          <div className="plans compare-bar" role="group" aria-label="SQL strategy">
-            {ALL.map((key) => {
-              const r = reports[key];
-              const meta = run.strategies.find((s) => s.key === key)!;
-              return (
-                <button
-                  key={key}
-                  aria-pressed={key === strategy}
-                  className={r ? (r.passed ? "has-pass" : "has-fail") : ""}
-                  onClick={() => setStrategy(key)}
-                >
-                  {meta.label}
-                  {r && (
-                    <small>
-                      {r.passed ? "✓ reconciled" : fmtSigned(r.totals.difference_cents)}
-                    </small>
-                  )}
-                </button>
-              );
-            })}
-            <button
-              className="primary"
-              disabled={comparing || run.blocked !== null}
-              onClick={runCompare}
-              title={
-                run.blocked ? "Blocked: orphan child rows in this input" : undefined
-              }
-            >
-              {comparing ? <Loader2 className="spin" size={16} /> : <GitCompare size={16} />}
-              {comparing ? "Comparing…" : "Compare all strategies"}
-            </button>
-            {compareError && <span className="inline-error">{compareError}</span>}
-          </div>
-          <label className="consent">
-            <input
-              type="checkbox"
-              checked={adviceConsent}
-              onChange={(e) => setAdviceConsent(e.target.checked)}
-            />
-            <span>
-              Ask Nexus Auto for a suggestion — sends aggregate table counts
-              only, no order ids or rows. Optional; built-in checks always run.
-            </span>
-          </label>
-          {advisory && <AdvisoryPanel advisory={advisory} />}
-
           <section className="totals" aria-live="polite">
             <div>
               <span>Source payments</span>
@@ -376,7 +563,7 @@ export default function RunView({
                 {report.passed ? <CheckCircle2 size={16} /> : <TriangleAlert size={16} />}
                 {report.passed ? "Reconciled on this input" : "Difference"}
               </span>
-              <strong>{fmtSigned(diff)}</strong>
+              <strong>{fmtSigned(report.totals.difference_cents)}</strong>
             </div>
           </section>
 
@@ -400,8 +587,13 @@ export default function RunView({
           <div className="panels">
             <section className="panel" aria-label="Evidence">
               <div className="panel-title">
-                <h2>Evidence · {fmtInt(page?.total ?? 0)} orders</h2>
-                <small>{fmtInt(page?.mismatch_count ?? 0)} mismatched</small>
+                <h2>Evidence · {fmtInt(page?.total ?? 0)} shown</h2>
+                <small>
+                  {fmtInt(page?.mismatch_count ?? 0)} mismatched in total
+                  {page && page.mismatch_count !== page.total
+                    ? ` · ${fmtInt(page.total)} match the current filter`
+                    : ""}
+                </small>
               </div>
               <div className="list-tools">
                 <div className="filters" role="group" aria-label="Evidence filter">
@@ -420,8 +612,8 @@ export default function RunView({
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter loaded rows by order id"
-                    aria-label="Filter loaded rows by order id"
+                    placeholder="Search order ids (server-side)"
+                    aria-label="Search order ids"
                   />
                   {search && (
                     <button onClick={() => setSearch("")} aria-label="Clear search">
@@ -452,40 +644,41 @@ export default function RunView({
                     <Loader2 className="spin" size={14} /> Loading orders…
                   </p>
                 )}
-                {!loading && visible.length === 0 && !listError && (
+                {!loading && orders.length === 0 && !listError && (
                   <p className="foot">
                     No orders match this filter{search ? " or search" : ""}.
                   </p>
                 )}
-                {visible.map((o) => (
-                  <div key={o.key}>
-                    <button
-                      className="line wide"
-                      aria-pressed={selected === o.key}
-                      aria-expanded={selected === o.key}
-                      onClick={() => setSelected(selected === o.key ? null : o.key)}
-                    >
-                      <b>{o.order_id}</b>
-                      <span>{fmtInt(o.items)}</span>
-                      <span>{fmtInt(o.payments)}</span>
-                      <span className="mono">{fmt(o.source_cents)}</span>
-                      <span className={`mono ${o.changed ? "bad" : ""}`}>
-                        {fmt(o.reported_cents)}
-                      </span>
-                      <span className={`mono ${o.changed ? "bad" : ""}`}>
-                        {o.difference_cents === null
-                          ? o.missing_payments
-                            ? "missing"
-                            : "—"
-                          : fmtSigned(o.difference_cents)}
-                      </span>
-                    </button>
-                    {selected === o.key && (
-                      <Trace trace={trace} strategy={strategy} />
-                    )}
-                  </div>
+                {orders.map((o) => (
+                  <button
+                    key={o.key}
+                    className="line wide"
+                    aria-pressed={selected === o.key}
+                    onClick={() => setSelected(selected === o.key ? null : o.key)}
+                  >
+                    <b data-label="Order" className="wrap-anywhere">{o.order_id}</b>
+                    <span data-label="Items">{fmtInt(o.items)}</span>
+                    <span data-label="Pays">{fmtInt(o.payments)}</span>
+                    <span data-label="Source" className="mono">{fmt(o.source_cents)}</span>
+                    <span data-label="Reported" className={`mono ${o.changed ? "bad" : ""}`}>
+                      {fmt(o.reported_cents)}
+                    </span>
+                    <span data-label="Diff" className={`mono ${o.changed ? "bad" : ""}`}>
+                      {o.difference_cents === null
+                        ? o.missing_payments
+                          ? "missing"
+                          : "—"
+                        : fmtSigned(o.difference_cents)}
+                    </span>
+                  </button>
                 ))}
               </div>
+              {selectedEntry === undefined && selected && trace && (
+                <p className="foot quiet">
+                  The pinned order ({trace.order_id}) is outside the current
+                  page or filter — its trace stays above.
+                </p>
+              )}
               {page?.next_cursor && (
                 <div className="actions">
                   <button
@@ -498,7 +691,7 @@ export default function RunView({
                     ) : (
                       <ChevronRight size={14} />
                     )}
-                    Load more ({fmtInt(orders.length)} of {fmtInt(page.total)} loaded)
+                    Load more ({fmtInt(orders.length)} of {fmtInt(page.total)} shown)
                   </button>
                 </div>
               )}
@@ -553,37 +746,6 @@ export default function RunView({
   );
 }
 
-function AdvisoryPanel({ advisory }: { advisory: Advisory }) {
-  const planLabels: Record<string, string> = {
-    group_children: "group each child table by order",
-    distinct_amounts: "sum distinct amounts",
-    payments_only: "report payments without items",
-    ask_user: "ask the analyst",
-  };
-  if (advisory.status !== "ok") {
-    return (
-      <p className="advisory off" role="status">
-        <Sparkles size={14} /> {advisory.note} (advisor {advisory.status}; no
-        suggestion applied)
-      </p>
-    );
-  }
-  return (
-    <p className="advisory" role="status">
-      <Sparkles size={14} />
-      <span>
-        Nexus Auto suggests <b>{planLabels[advisory.plan ?? ""] ?? advisory.plan}</b> —{" "}
-        {advisory.reason}
-        {advisory.review ? " (needs review)" : ""}.{" "}
-        <small>
-          {advisory.model} · {advisory.elapsed_ms} ms · suggestion only, the plan ran
-          locally and local checks decide validity
-        </small>
-      </span>
-    </p>
-  );
-}
-
 function Trace({
   trace,
   strategy,
@@ -594,7 +756,9 @@ function Trace({
   if (!trace) {
     return (
       <div className="trace-inline" aria-live="polite">
-        <p className="foot">Loading trace…</p>
+        <p className="foot">
+          <Loader2 className="spin" size={14} /> Loading trace…
+        </p>
       </div>
     );
   }
@@ -636,6 +800,14 @@ function Trace({
             {plan.payment_copies.length === 0 && <li>No payment records.</li>}
             <li className="strong">reported {fmt(plan.reported_cents)}</li>
           </ul>
+          {plan.strategy === "distinct_amounts" && trace.source.payments.length > 1 && (
+            <p className="why">
+              SUM(DISTINCT) deduplicates by amount, so separate payments of the
+              same value collapse into one. SQL itself does not say which
+              equal payment survives; here later equal amounts are marked as
+              skipped.
+            </p>
+          )}
         </div>
       </div>
       <p className="why">{plan.why}</p>

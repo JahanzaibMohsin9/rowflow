@@ -180,9 +180,10 @@ def list_orders(
     filter: FilterName = "all",
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=reports.PAGE_MAX)] = 50,
+    search: Annotated[str | None, Query(max_length=200)] = None,
 ) -> OrdersPage:
     run = store.get(run_id)
-    return reports.orders_page(run, strategy, filter, limit, cursor)
+    return reports.orders_page(run, strategy, filter, limit, cursor, search)
 
 
 @app.get("/api/runs/{run_id}/orders/{key}", response_model=TraceOut)
@@ -207,22 +208,34 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
     advisory = None
     if body.advice:
         with run.lock:
-            calls_made = run.advice_calls
-        advisory = await advisor.request_advice(run.reference, calls_made)
-        if advisory.status != "rate_limited":
+            quota_left = run.advice_calls < advisor.PER_RUN_LIMIT
+        if not quota_left:
+            advisory = advisor.Advisory(
+                status="rate_limited", note="Advice limit reached for this run"
+            )
+        elif advisor.load_api_key() is None:
+            advisory = advisor.Advisory(status="unavailable")
+        else:
+            # Reserve the quota BEFORE awaiting the provider, so two
+            # simultaneous requests cannot both spend the last call.
             with run.lock:
                 run.advice_calls += 1
-        # A proposed plan is only ever a built-in template, executed and
-        # verified locally like any other strategy.
-        if (
-            advisory.status == "ok"
-            and advisory.plan in STRATEGIES
-            and advisory.plan not in unique
-        ):
-            proposed = await run_in_threadpool(
-                reports.execute_strategy, run, advisory.plan
-            )
-            results.append({**proposed, "provenance": "model_suggested"})
+            advisory = await advisor.request_advice(run.reference)
+            if advisory.status == "ok":
+                if advisory.plan == "ask_user":
+                    # A clarification request executes nothing.
+                    advisory.needs_clarification = True
+                    advisory.note = "The model asked for clarification; nothing was executed"
+                elif advisory.plan in advisor.EXECUTABLE_PLANS and advisory.plan not in unique:
+                    # A proposed plan is only ever a built-in template,
+                    # executed and verified locally like any other strategy.
+                    proposed = await run_in_threadpool(
+                        reports.execute_strategy, run, advisory.plan
+                    )
+                    results.append({**proposed, "provenance": "model_suggested"})
+                    advisory.executed = True
+                elif advisory.plan in unique:
+                    advisory.executed = True  # already requested explicitly
     return CompareOut(results=results, advisory=advisory)
 
 

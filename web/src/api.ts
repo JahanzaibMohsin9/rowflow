@@ -71,10 +71,12 @@ export async function fetchOrders(
   runId: string,
   strategy: StrategyKey,
   filter: string,
-  cursor: string | null
+  cursor: string | null,
+  search: string | null
 ): Promise<OrdersPage> {
   const params = new URLSearchParams({ strategy, filter, limit: "50" });
   if (cursor) params.set("cursor", cursor);
+  if (search) params.set("search", search);
   return unwrap<OrdersPage>(
     await fetch(`/api/runs/${runId}/orders?${params.toString()}`)
   );

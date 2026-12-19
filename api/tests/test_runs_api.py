@@ -77,10 +77,12 @@ def test_orders_listing_filters_and_ordering(client):
         f"/api/runs/{run_id}/orders",
         params={"strategy": "naive_join", "filter": "missing"},
     ).json()
-    assert [o["order_id"] for o in missing["orders"]] == ["D-1"]
-    assert missing["orders"][0]["source_cents"] is None
-    assert missing["orders"][0]["reported_cents"] is None
-    assert missing["orders"][0]["missing_payments"] is True
+    # Missing covers BOTH no item rows (C-9) and no payment records (D-1).
+    assert [o["order_id"] for o in missing["orders"]] == ["C-9", "D-1"]
+    d1 = next(o for o in missing["orders"] if o["order_id"] == "D-1")
+    assert d1["source_cents"] is None
+    assert d1["reported_cents"] is None
+    assert d1["missing_payments"] is True
 
 
 def test_orders_listing_pagination_with_cursor(client):
@@ -340,6 +342,128 @@ def test_preview_reports_mapping_without_creating_a_run(client):
         },
     }
     assert len(main.store) == before
+
+
+def test_search_is_server_side_before_pagination(client):
+    run_id = create(client)["run_id"]
+    # Under group_children every order has zero difference, so the default
+    # "changed" filter is empty; search must still find the order.
+    client.post(
+        f"/api/runs/{run_id}/compare", json={"strategies": ["group_children"]}
+    )
+    page = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "group_children", "filter": "changed", "search": "0004"},
+    ).json()
+    assert page["total"] == 0  # filter still applies
+    page = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "group_children", "filter": "all", "search": "0004"},
+    ).json()
+    assert [o["order_id"] for o in page["orders"]] == ["00042"]
+    assert page["search"] == "0004"
+    assert page["mismatch_count"] == 0  # global count for the strategy
+    # Case-insensitive substring match.
+    page = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "naive_join", "filter": "all", "search": "a-1"},
+    ).json()
+    assert [o["order_id"] for o in page["orders"]] == ["A-103"]
+
+
+def test_search_paginates_with_cursor(client):
+    run_id = create(client, "clean")["run_id"]
+    first = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "naive_join", "filter": "all", "search": "cl-", "limit": 1},
+    ).json()
+    assert first["total"] == 2 and len(first["orders"]) == 1
+    assert first["next_cursor"]
+    second = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={
+            "strategy": "naive_join",
+            "filter": "all",
+            "search": "cl-",
+            "limit": 1,
+            "cursor": first["next_cursor"],
+        },
+    ).json()
+    assert len(second["orders"]) == 1
+    assert second["orders"][0]["order_id"] != first["orders"][0]["order_id"]
+    assert second["next_cursor"] is None
+
+
+def test_missing_filter_covers_missing_items_and_missing_payments(client):
+    run_id = create(client)["run_id"]
+    page = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "naive_join", "filter": "missing"},
+    ).json()
+    ids = {o["order_id"] for o in page["orders"]}
+    assert ids == {"C-9", "D-1"}  # C-9 has no items, D-1 has no payments
+    assert page["total"] == 2
+    # The mismatch count is the strategy-wide count, not the filtered count.
+    assert page["mismatch_count"] == 2
+
+
+def test_filtered_total_is_distinct_from_mismatch_count(client):
+    run_id = create(client)["run_id"]
+    page = client.get(
+        f"/api/runs/{run_id}/orders",
+        params={"strategy": "naive_join", "filter": "equal_payments"},
+    ).json()
+    assert page["total"] == 1  # only 00042 matches the filter
+    assert page["mismatch_count"] == 2  # 00042 and A-103 are mismatched overall
+
+
+def test_trace_bounds_pairs_for_high_multiplicity_order(client):
+    rows_items = "\n".join(f"HM-1,{i}" for i in range(1, 21))
+    rows_payments = "\n".join(f"HM-1,{i},{i}.00" for i in range(1, 26))
+    response = client.post(
+        "/api/runs",
+        files={
+            "orders": ("o.csv", b"order_id\nHM-1\n", "text/csv"),
+            "items": (
+                "i.csv",
+                f"order_id,item_id\n{rows_items}\n".encode(),
+                "text/csv",
+            ),
+            "payments": (
+                "p.csv",
+                f"order_id,payment_id,amount\n{rows_payments}\n".encode(),
+                "text/csv",
+            ),
+        },
+    )
+    assert response.status_code == 201, response.text
+    run_id = response.json()["run_id"]
+    key = client.get(f"/api/runs/{run_id}/orders").json()["orders"][0]["key"]
+    trace = client.get(f"/api/runs/{run_id}/orders/{key}").json()
+    assert trace["join"]["pair_count"] == 500  # 20 items x 25 payments
+    assert len(trace["join"]["pairs"]) == 400  # bounded
+    assert trace["join"]["truncated"] is True
+    assert trace["source"]["paid_cents"] == 32500  # 1..25 BRL in cents
+
+
+def test_trace_reuses_cached_strategy_rows(client, monkeypatch):
+    from rowflow import reports as reports_mod
+
+    run_id = create(client)["run_id"]
+    client.post(
+        f"/api/runs/{run_id}/compare",
+        json={"strategies": ["distinct_amounts", "group_children"]},
+    )
+    key = client.get(f"/api/runs/{run_id}/orders").json()["orders"][0]["key"]
+    # After the compare, every strategy's rows are cached on the run: a
+    # trace must not re-run any full scan.
+    def boom(*args, **kwargs):
+        raise AssertionError("trace re-ran a strategy query")
+
+    monkeypatch.setattr(reports_mod, "query", boom)
+    trace = client.get(f"/api/runs/{run_id}/orders/{key}")
+    assert trace.status_code == 200
+    assert len(trace.json()["plans"]) == 3
 
 
 def test_preview_rejects_ambiguous_mapping_without_creating_a_run(client):

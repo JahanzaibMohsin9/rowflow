@@ -88,6 +88,7 @@ export interface OrderSummary {
 export interface OrdersPage {
   strategy: StrategyKey;
   filter: FilterName;
+  search: string | null;
   total: number;
   mismatch_count: number;
   orders: OrderSummary[];
@@ -132,6 +133,8 @@ export interface Advisory {
   plan: string | null;
   reason: string | null;
   review: boolean;
+  executed: boolean;
+  needs_clarification: boolean;
   elapsed_ms: number;
 }
 

@@ -9,7 +9,9 @@
   --mono: "JetBrains Mono Variable", monospace;
 }
 * { box-sizing: border-box; }
+html, body { max-width: 100%; overflow-x: clip; }
 body, h1, h2, p { margin: 0; }
+.wrap-anywhere { overflow-wrap: anywhere; word-break: break-word; }
 header { background: #112e37; color: white; }
 header > div, main { width: min(1060px, 94%); margin: 0 auto; }
 header > div, .intro, .panel-title, .payment, .subtotal, summary {
@@ -33,7 +35,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, label:focus-vi
 }
 button:disabled { opacity: .55; cursor: not-allowed; }
 .plans { display: flex; gap: 4px; margin: 21px 0 14px; flex-wrap: wrap; align-items: center; }
-.plans button { padding: 10px 15px; border-radius: 7px; font-weight: 700; font-size: 14px; }
+.plans button { padding: 10px 15px; border-radius: 7px; font-weight: 700; font-size: 14px; white-space: normal; max-width: 100%; }
 button:hover:not(:disabled) { background: #edf2ee; }
 .plans button[aria-pressed=true] { background: #163843; color: #fff; }
 .plans button small { display: block; font-weight: 650; font-size: 11px; color: var(--muted); }
@@ -55,6 +57,7 @@ button:hover:not(:disabled) { background: #edf2ee; }
 .line.legend { color: var(--muted); padding-bottom: 6px; font-size: 11px; }
 .line { grid-template-columns: 1fr 1fr 1fr 16px; }
 .line.wide { grid-template-columns: 1.5fr 0.5fr 0.5fr 1fr 1fr 1fr; }
+.line > * { min-width: 0; }
 .line > :first-child { text-align: left; }
 button.line, .payment, .subtotal strong, pre { font: 500 13px var(--mono); font-variant-numeric: tabular-nums; }
 .line[aria-pressed=true] { box-shadow: inset 4px 0 var(--accent); background: #e6f5ef; }
@@ -183,9 +186,12 @@ button.ghost:hover:not(:disabled) { background: #edf2ee; }
 .checks li.pass svg { color: var(--accent); }
 .checks li.fail svg { color: var(--bad); }
 .check-label { flex: 1; }
-.checks b.ok { font-size: 12.5px; }
-.checks b.bad { font-size: 12.5px; }
+.checks b.ok { font-size: 12.5px; flex: none; }
+.checks b.bad { font-size: 12.5px; overflow-wrap: anywhere; text-align: right; }
 details.sql { border-top: 1px solid var(--border); }
+.pinned { margin-bottom: 14px; }
+.title-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.title-actions .ghost { padding: 6px 10px; font-size: 12px; }
 .export-row { display: flex; align-items: center; gap: 12px; padding: 14px 21px 18px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 .export-row a.primary { text-decoration: none; }
 .export-row small { flex-basis: 100%; font-size: 11.5px; }
@@ -230,7 +236,6 @@ details.sql { border-top: 1px solid var(--border); }
 @media(max-width: 820px) {
   .panels { grid-template-columns: 1fr; }
   .totals > div { padding: 14px; }
-  .line.wide { grid-template-columns: 1.4fr 0.5fr 0.5fr 1fr 1fr 1fr; font-size: 12px; gap: 6px; }
 }
 @media(max-width: 620px) {
   main { padding-top: 20px; }
@@ -238,15 +243,30 @@ details.sql { border-top: 1px solid var(--border); }
   .totals { grid-template-columns: 1fr; gap: 5px; }
   .totals > div { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
   .totals strong { margin: 0; }
-  .plans button { font-size: 12px; padding: 8px 6px; flex: 1; }
-  .line { padding: 12px 10px; gap: 3px; }
-  button.line { font-size: 11px; }
-  .line.legend { font-size: 10px; }
-  .line.wide { grid-template-columns: 1.3fr 0.4fr 0.4fr 0.9fr 0.9fr 1fr; }
-  .panel-title { padding: 14px; }
-  .foot { font-size: 12px; }
-  .list-tools { padding: 12px 12px 4px; }
-  .search input { width: 130px; }
+  .plans button { font-size: 12px; padding: 8px 6px; flex: 1 1 46%; }
+  .panel-title { padding: 14px; flex-direction: column; align-items: flex-start; }
+  .title-actions { margin-left: auto; }
+  .foot { font-size: 12px; margin: 12px 12px; }
+  .list-tools { padding: 12px 12px 4px; flex-direction: column; align-items: stretch; }
+  .search { flex: 1; }
+  .search input { width: 100%; flex: 1; }
   .trace-inline { padding: 13px 12px; }
   .filters button { font-size: 11.5px; padding: 5px 8px; }
+  /* Evidence rows become stacked label/value cards: no six-column squeeze,
+     no horizontal document scroll, every cell keeps its meaning. */
+  .line.wide, button.line.wide { grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 12px; font-size: 12px; }
+  .line.wide > * { text-align: left; }
+  .line.wide > :first-child { grid-column: 1 / -1; }
+  .line.wide > [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font: 800 9.5px "Manrope Variable", sans-serif;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 1px;
+  }
+  .line.legend.wide { display: none; }
+  .export-row { padding: 12px 12px 16px; }
+  .checks li { padding: 8px 12px; flex-wrap: wrap; }
 }

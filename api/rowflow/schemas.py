@@ -101,8 +101,9 @@ class OrderSummary(BaseModel):
 class OrdersPage(BaseModel):
     strategy: StrategyKey
     filter: FilterName
-    total: int
-    mismatch_count: int
+    search: str | None = None
+    total: int  # orders matching filter + search (what is listed)
+    mismatch_count: int  # changed orders across ALL filters for this strategy
     orders: list[OrderSummary]
     next_cursor: str | None
 

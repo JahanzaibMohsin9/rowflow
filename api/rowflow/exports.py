@@ -1,11 +1,13 @@
 """Export bundle: exact SQL, a conservation assertion, a reconciliation
-report and the affected orders. The assertion is written against the input
-tables directly, not against the repaired query, so a broken repair cannot
-certify itself. Untrusted text is formula-escaped for spreadsheets.
+report and the affected orders. The assertion's expectation is computed
+from orders LEFT JOIN payments — the same reference model the app verifies
+against — so a broken, duplicated or truncated report cannot certify
+itself. Untrusted text is CSV-quoted and formula-escaped for spreadsheets.
 """
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import zipfile
@@ -32,6 +34,34 @@ def escape_cell(value: str) -> str:
     return value
 
 
+def _ident(name: str) -> str:
+    """Quote a detected source column name for the replay example."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _load_example(mapping: dict[str, dict[str, str]]) -> str:
+    """A runnable load example using THIS import's detected column names.
+    IDs stay text (leading zeros survive) and amounts convert exactly."""
+    orders = mapping["orders"]
+    items = mapping["items"]
+    payments = mapping["payments"]
+    return f"""-- Example load into a fresh DuckDB using the column names detected in
+-- THIS import (yours may differ; IDs stay text so leading zeros survive,
+-- amounts must have at most two decimals and convert exactly to cents):
+--   INSERT INTO orders SELECT {_ident(orders['order_id'])}
+--     FROM read_csv('orders.csv', header = true,
+--       columns = {{ {_ident(orders['order_id'])}: 'VARCHAR' }});
+--   INSERT INTO items SELECT {_ident(items['order_id'])}, {_ident(items['item_id'])}
+--     FROM read_csv('items.csv', header = true,
+--       columns = {{ {_ident(items['order_id'])}: 'VARCHAR', {_ident(items['item_id'])}: 'VARCHAR' }});
+--   INSERT INTO payments
+--     SELECT {_ident(payments['order_id'])}, {_ident(payments['payment_id'])},
+--       CAST(round({_ident(payments['amount'])} * 100) AS BIGINT)
+--     FROM read_csv('payments.csv', header = true,
+--       columns = {{ {_ident(payments['order_id'])}: 'VARCHAR', {_ident(payments['payment_id'])}: 'VARCHAR', {_ident(payments['amount'])}: 'DECIMAL' }});
+"""
+
+
 INPUT_SCHEMA = """-- Input tables (load your own CSVs; column order does not matter,
 -- only these names do):
 --   orders   (order_id)                       one row per order
@@ -43,29 +73,53 @@ CREATE TABLE IF NOT EXISTS items (order_id VARCHAR, item_id VARCHAR);
 CREATE TABLE IF NOT EXISTS payments (
   order_id VARCHAR, payment_id VARCHAR, cents BIGINT
 );
-
--- Example load into a fresh DuckDB (adjust file names):
--- INSERT INTO orders   SELECT order_id FROM read_csv_auto('orders.csv');
--- INSERT INTO items    SELECT order_id, order_item_id FROM read_csv_auto('items.csv');
--- INSERT INTO payments SELECT order_id, payment_sequential,
---   CAST(round(payment_value * 100) AS BIGINT) FROM read_csv_auto('payments.csv');
 """
 
-ASSERTION = """-- Returns ZERO rows when every order's reported payment total equals the
--- sum of its raw payment records (missing payments stay NULL, never zero).
--- This assertion is computed from the payments table directly, so it also
--- fails when the repaired query above is wrong.
+ASSERTION = """-- Returns ZERO rows when the `reported` view is correct for the loaded
+-- input: exactly one row per source order, each order's payment total
+-- equal to the sum of its raw payment records (an order with no payment
+-- records is NULL, never zero), and payment counts equal to the record
+-- count. The expectation is computed from orders LEFT JOIN payments, so a
+-- broken, duplicated or truncated report cannot certify itself. Each
+-- failing row names the order (from whichever side) and the reason.
 WITH expected AS (
-  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count
-  FROM payments GROUP BY order_id
+  SELECT o.order_id, TRUE AS has_expected,
+         SUM(p.cents) AS paid_cents,
+         COUNT(p.payment_id) AS payment_count
+  FROM orders o
+  LEFT JOIN payments p ON p.order_id = o.order_id
+  GROUP BY o.order_id
+),
+report_rows AS (
+  SELECT order_id, TRUE AS has_report, paid_cents, payment_count,
+         COUNT(*) OVER (PARTITION BY order_id) AS row_copies
+  FROM reported
+),
+compared AS (
+  SELECT
+    COALESCE(r.order_id, e.order_id) AS order_id,
+    CASE
+      WHEN COALESCE(e.has_expected, FALSE) AND NOT COALESCE(r.has_report, FALSE)
+        THEN 'order missing from the report'
+      WHEN COALESCE(r.has_report, FALSE) AND NOT COALESCE(e.has_expected, FALSE)
+        THEN 'report row for an order that is not in the orders table'
+      WHEN r.row_copies > 1
+        THEN 'duplicate report rows for one order'
+      WHEN r.paid_cents IS DISTINCT FROM e.paid_cents
+        THEN 'payment total differs from the source records'
+      WHEN r.payment_count IS DISTINCT FROM e.payment_count
+        THEN 'payment record count differs from the source'
+    END AS failure
+  FROM expected e
+  FULL OUTER JOIN report_rows r ON r.order_id = e.order_id
 )
-SELECT r.order_id, r.paid_cents, e.paid_cents AS expected_cents,
-       e.payment_count AS expected_payments
-FROM reported r
-FULL OUTER JOIN expected e ON e.order_id = r.order_id
--- IS DISTINCT FROM covers: wrong amount, NULL vs value (missing payment
--- turned into zero, or a payment recorded for an order the report drops).
-WHERE r.paid_cents IS DISTINCT FROM e.paid_cents;
+SELECT DISTINCT order_id, failure FROM compared WHERE failure IS NOT NULL
+UNION ALL
+SELECT 'replay', 'the reported view is empty; nothing was verified'
+  WHERE NOT EXISTS (SELECT 1 FROM reported)
+UNION ALL
+SELECT 'input', 'the orders table is empty; nothing was verified'
+  WHERE NOT EXISTS (SELECT 1 FROM orders);
 """
 
 
@@ -120,6 +174,9 @@ def _affected_orders(run: Run, strategy_key: str) -> list[dict[str, Any]]:
 
 
 def _csv_bytes(affected: list[dict[str, Any]]) -> bytes:
+    """RFC-4180 CSV via csv.writer, so commas, quotes and newlines inside
+    order IDs cannot break column boundaries. Text cells are formula
+    escaped before quoting."""
     header = [
         "order_id",
         "items",
@@ -128,19 +185,21 @@ def _csv_bytes(affected: list[dict[str, Any]]) -> bytes:
         "original_report_cents",
         "repaired_report_cents",
     ]
-    lines = [",".join(header)]
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)  # QUOTE_MINIMAL, \r\n line endings
+    writer.writerow(header)
     for row in affected:
-        cells = []
-        for key in header:
-            value = row[key]
-            if value is None:
-                cells.append("")
-            elif isinstance(value, int):
-                cells.append(str(value))
-            else:
-                cells.append(escape_cell(value))
-        lines.append(",".join(cells))
-    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
+        writer.writerow(
+            [
+                ""
+                if row[key] is None
+                else row[key]
+                if isinstance(row[key], int)
+                else escape_cell(row[key])
+                for key in header
+            ]
+        )
+    return buffer.getvalue().encode("utf-8")
 
 
 def build_export(run: Run, strategy_key: str) -> tuple[str, bytes]:
@@ -157,6 +216,8 @@ def build_export(run: Run, strategy_key: str) -> tuple[str, bytes]:
         f"-- Strategy: {strategy.label} ({strategy.key}) — verified against an\n"
         "-- independent Python total on this input before export.\n\n"
         + INPUT_SCHEMA
+        + "\n"
+        + _load_example(run.ingested.mapping)
         + "\n-- The repaired report query (one row per order):\n"
         + "CREATE VIEW reported AS\n"
         + strategy.sql

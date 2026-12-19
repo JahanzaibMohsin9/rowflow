@@ -180,3 +180,14 @@ def test_blank_lines_are_skipped():
 def test_bad_mapping_json():
     with pytest.raises(InvalidInput):
         ingest(**BASIC, mapping_json="not json")
+
+
+def test_empty_orders_file_rejected():
+    with pytest.raises(InvalidInput) as err:
+        ingest(
+            b"order_id\n",
+            b"order_id,item_id\nX-1,1\n",
+            b"order_id,payment_id,amount\nX-1,1,1.00\n",
+        )
+    assert err.value.context["file"] == "orders"
+    assert "no data rows" in err.value.message

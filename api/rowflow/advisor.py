@@ -32,7 +32,10 @@ MAX_RESPONSE_BYTES = 64 * 1024
 PER_RUN_LIMIT = 3
 REASON_MAX = 200
 
-PLAN_KEYS = ("group_children", "distinct_amounts", "payments_only", "ask_user")
+# Only plans that map to a prewritten template, or a request for human
+# clarification. There is no payments-only template, so it is not offered.
+PLAN_KEYS = ("group_children", "distinct_amounts", "ask_user")
+EXECUTABLE_PLANS = ("group_children", "distinct_amounts")
 FORBIDDEN_IN_REASON = ("<", "```", "select ", "insert ", "update ", "drop ", "http://", "https://")
 
 SYSTEM_PROMPT = (
@@ -40,8 +43,9 @@ SYSTEM_PROMPT = (
     "table to two child tables (items and payments) and sums payments once "
     "per order. You see only structural counts. Choose one repair plan. "
     "Respond with a single JSON object, nothing else, exactly this shape: "
-    '{"plan": "group_children" | "distinct_amounts" | "payments_only" | '
-    '"ask_user", "reason": "one short plain-text sentence", "review": false}. '
+    '{"plan": "group_children" | "distinct_amounts" | "ask_user", '
+    '"reason": "one short plain-text sentence", "review": false}. '
+    "Use ask_user when the counts do not support a confident choice. "
     "The reason must be plain text: no HTML, no code, no SQL, no URLs."
 )
 
@@ -51,7 +55,7 @@ class AdvicePlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    plan: str = Field(pattern="^(group_children|distinct_amounts|payments_only|ask_user)$")
+    plan: str = Field(pattern="^(group_children|distinct_amounts|ask_user)$")
     reason: str = Field(min_length=1, max_length=REASON_MAX)
     review: bool
 
@@ -63,6 +67,8 @@ class Advisory(BaseModel):
     plan: str | None = None
     reason: str | None = None
     review: bool = False
+    executed: bool = False  # the proposed template ran locally and was verified
+    needs_clarification: bool = False  # the model asked the analyst instead of proposing
     elapsed_ms: int = 0
 
 
@@ -143,13 +149,12 @@ def _parse_advice(text: str) -> AdvicePlan | None:
 
 
 async def request_advice(
-    ref: Reference, calls_made: int, client: httpx.AsyncClient | None = None
+    ref: Reference, client: httpx.AsyncClient | None = None
 ) -> Advisory:
-    """One bounded, consent-gated advice call. Mock transports are injected
-    in tests; the live path needs a configured key."""
-    if calls_made >= PER_RUN_LIMIT:
-        return Advisory(status="rate_limited", note="Advice limit reached for this run")
-
+    """One bounded, consent-gated advice call. The caller reserves the
+    per-run quota BEFORE awaiting this, so concurrent requests cannot
+    overspend. Mock transports are injected in tests; the live path needs a
+    configured key."""
     key = load_api_key()
     if not key:
         return _unavailable()
