@@ -1,4 +1,5 @@
-"""RowFlow local API. Localhost only, one worker, no auth claims.
+"""RowFlow API. Local by default; ROWFLOW_PUBLIC_DEMO=1 applies public-demo
+limits (see settings.py). One worker, no accounts, no auth claims.
 
 Synchronous handlers run blocking DuckDB work off the event loop. The
 original /api/sample endpoint is preserved as the smoke test.
@@ -9,14 +10,15 @@ from __future__ import annotations
 import csv
 import io
 import logging
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import advisor, benchmark, custom_sql, exports, pipeline, reports
+from . import advisor, benchmark, custom_sql, exports, pipeline, reports, settings
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
 from .ingestion import MAX_FILE_BYTES, preview_columns, preview_mapping
 from .money import CURRENCIES, DEFAULT_CURRENCY
@@ -39,8 +41,43 @@ from .strategies import BASELINE, STRATEGIES
 
 log = logging.getLogger("rowflow")
 
+settings.configure(settings.env_flag("ROWFLOW_PUBLIC_DEMO"))
+
 app = FastAPI(title="RowFlow", version="0.2.0")
-store = RunStore()
+store = RunStore(
+    ttl_seconds=settings.LIMITS["idle_seconds"], max_runs=settings.LIMITS["max_runs"]
+)
+UPLOAD_PATHS = ("/api/runs", "/api/runs/preview")
+
+
+@app.middleware("http")
+async def refuse_oversized_uploads(request: Request, call_next):
+    """Refuse an oversized upload from its Content-Length, before the
+    multipart body is read and spooled."""
+    if request.method == "POST" and request.url.path in UPLOAD_PATHS:
+        limit = 3 * _file_limit() + 256 * 1024  # three files plus form overhead
+        length = request.headers.get("content-length")
+        if length is not None and length.isdigit() and int(length) > limit:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "detail": {
+                        "error": "too_large",
+                        "message": f"upload exceeds the {_mib(_file_limit())} MiB per file limit",
+                        "limit_bytes": _file_limit(),
+                    }
+                },
+            )
+    return await call_next(request)
+
+
+def _file_limit() -> int:
+    # MAX_FILE_BYTES stays patchable in tests; the mode limit applies on top.
+    return min(MAX_FILE_BYTES, settings.LIMITS["max_file_bytes"])
+
+
+def _mib(size: int) -> str:
+    return f"{size / (1024 * 1024):g}"
 
 
 @app.exception_handler(RowFlowError)
@@ -77,6 +114,12 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/config")
+def config() -> dict:
+    """Mode and limits for the UI. Contains no secrets."""
+    return settings.public_config()
+
+
 @app.get("/api/sample")
 def sample() -> Sample:
     return analyze_sample()
@@ -85,12 +128,13 @@ def sample() -> Sample:
 def _uploaded(orders: UploadFile, items: UploadFile, payments: UploadFile) -> dict[str, bytes]:
     uploaded = {}
     for role, upload in (("orders", orders), ("items", items), ("payments", payments)):
-        content = upload.file.read(MAX_FILE_BYTES + 1)
-        if len(content) > MAX_FILE_BYTES:
+        limit = _file_limit()
+        content = upload.file.read(limit + 1)
+        if len(content) > limit:
             raise TooLarge(
-                f"{role} file exceeds the 25 MiB limit",
+                f"{role} file exceeds the {_mib(limit)} MiB limit",
                 file=role,
-                limit_bytes=MAX_FILE_BYTES,
+                limit_bytes=limit,
             )
         uploaded[role] = content
     return uploaded
@@ -229,7 +273,12 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
         # section, before awaiting the provider, so concurrent requests can
         # never both pass the check and spend the last call.
         with run.lock:
-            if run.advice_calls >= advisor.PER_RUN_LIMIT:
+            if settings.PUBLIC_DEMO:
+                # Visitors to a public demo can never trigger paid calls.
+                advisory = advisor.Advisory(
+                    status="unavailable", note="The model advisor is off in the public demo"
+                )
+            elif run.advice_calls >= advisor.PER_RUN_LIMIT:
                 advisory = advisor.Advisory(
                     status="rate_limited", note="Advice limit reached for this run"
                 )
@@ -295,3 +344,32 @@ def export_run(run_id: str, strategy: str) -> Response:
 def delete_run(run_id: str) -> Response:
     store.delete(run_id)
     return Response(status_code=204)
+
+
+def mount_frontend(application: FastAPI, directory: Path) -> None:
+    """Serve the built single-page app from the same process. Registered
+    after every API route, so /api/* always wins; unknown /api paths stay
+    JSON 404s; any other path falls back to index.html for client routing."""
+    root = directory.resolve()
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def frontend(full_path: str) -> Response:
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(
+                status_code=404,
+                content={"detail": {"error": "not_found", "message": "Unknown API path"}},
+            )
+        candidate = (root / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(root):
+            cache = (
+                "public, max-age=31536000, immutable"
+                if candidate.parent.name == "assets"
+                else "no-cache"
+            )
+            return FileResponse(candidate, headers={"Cache-Control": cache})
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+_static = settings.static_dir()
+if _static is not None:
+    mount_frontend(app, _static)
