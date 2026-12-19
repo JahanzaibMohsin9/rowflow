@@ -110,6 +110,19 @@ uv run --locked python -m rowflow.eval_repair --dry-run
 uv run --locked python -m rowflow.eval_repair --call-budget 20   # live; needs FIREWORKS_API_KEY
 ```
 
+**Measured once live** (2026-12-19T19:22:43Z, 10 model calls of a 20-call budget, `docs/repair-eval.json`):
+
+| Repair benchmark, 2,000-order USD dataset | Result |
+|---|---:|
+| Broken queries (10 distinct analyst mistakes) | 10 |
+| Round-1 single-shot pass (oracle-verified) | **10 / 10** |
+| Counterexample-guided pass, up to 3 rounds | **10 / 10** |
+| Model calls used | 10 |
+| Median round latency | 1,571.5 ms |
+| Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
+
+Every first-round candidate already passed the independent oracle on this benchmark, so no query needed a second round; round-1 and guided pass rates are therefore equal here. The counterexample feedback and round-2 recovery path are covered by mocked tests, not exercised in this live run. The four preset receipts from the same run ship as `web/src/recordedRepair.json` (labelled recorded replay in the UI).
+
 ## Use your own CSVs
 
 Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to review the detected columns, pick the report currency (**BRL**, **USD**, **EUR** or **GBP**), then **Start analysis**:

@@ -1,5 +1,103 @@
 {
-  "generated_at": null,
+  "generated_at": "2026-12-19T19:22:43Z",
   "source": "recorded_replay",
-  "presets": {}
+  "note": "Measured once with live Fireworks Nexus Auto calls on the 2,000-order USD benchmark; shown in the UI as a recorded replay, not a live call.",
+  "benchmark": {
+    "seed": 20261219,
+    "currency": "USD",
+    "orders": 2000,
+    "items": 3978,
+    "payments": 2468,
+    "source_cents": 50470459
+  },
+  "presets": {
+    "inner_join": {
+      "initial_mismatch_count": 89,
+      "repair": {
+        "status": "verified",
+        "note": "Recorded replay from the measured repair benchmark",
+        "final_sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "deepseek-v4p1-flash-1214-ultrafast",
+            "elapsed_ms": 1451,
+            "passed": true,
+            "mismatch_count": 0,
+            "failed_checks": [],
+            "sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+            "error": null
+          }
+        ],
+        "total_elapsed_ms": 1451,
+        "model": "deepseek-v4p1-flash-1214-ultrafast"
+      }
+    },
+    "coalesce_zero": {
+      "initial_mismatch_count": 47,
+      "repair": {
+        "status": "verified",
+        "note": "Recorded replay from the measured repair benchmark",
+        "final_sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents AS paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "deepseek-v4p1-flash-1214-ultrafast",
+            "elapsed_ms": 1277,
+            "passed": true,
+            "mismatch_count": 0,
+            "failed_checks": [],
+            "sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents AS paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+            "error": null
+          }
+        ],
+        "total_elapsed_ms": 1277,
+        "model": "deepseek-v4p1-flash-1214-ultrafast"
+      }
+    },
+    "sum_distinct": {
+      "initial_mismatch_count": 230,
+      "repair": {
+        "status": "verified",
+        "note": "Recorded replay from the measured repair benchmark",
+        "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "glm-5p3",
+            "elapsed_ms": 1910,
+            "passed": true,
+            "mismatch_count": 0,
+            "failed_checks": [],
+            "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+            "error": null
+          }
+        ],
+        "total_elapsed_ms": 1910,
+        "model": "glm-5p3"
+      }
+    },
+    "ungrouped_cte": {
+      "initial_mismatch_count": 954,
+      "repair": {
+        "status": "verified",
+        "note": "Recorded replay from the measured repair benchmark",
+        "final_sql": "WITH item_counts AS (\n  SELECT order_id, COUNT(*) AS item_count\n  FROM items\n  GROUP BY order_id\n),\npayment_totals AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments\n  GROUP BY order_id\n)\nSELECT o.order_id,\n       p.paid_cents,\n       COALESCE(i.item_count, 0) AS item_count,\n       COALESCE(p.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN item_counts i ON i.order_id = o.order_id\nLEFT JOIN payment_totals p ON p.order_id = o.order_id",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "deepseek-v4p1-flash-1214-ultrafast",
+            "elapsed_ms": 1511,
+            "passed": true,
+            "mismatch_count": 0,
+            "failed_checks": [],
+            "sql": "WITH item_counts AS (\n  SELECT order_id, COUNT(*) AS item_count\n  FROM items\n  GROUP BY order_id\n),\npayment_totals AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments\n  GROUP BY order_id\n)\nSELECT o.order_id,\n       p.paid_cents,\n       COALESCE(i.item_count, 0) AS item_count,\n       COALESCE(p.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN item_counts i ON i.order_id = o.order_id\nLEFT JOIN payment_totals p ON p.order_id = o.order_id",
+            "error": null
+          }
+        ],
+        "total_elapsed_ms": 1511,
+        "model": "deepseek-v4p1-flash-1214-ultrafast"
+      }
+    }
+  }
 }

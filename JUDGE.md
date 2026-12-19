@@ -50,11 +50,12 @@ uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../d
 | Distinct amounts | −$28,161.27 · 230 orders wrong |
 | Group by order | $0.00 · passes every check |
 | Custom SQL: `INNER JOIN` / `COALESCE(SUM, 0)` / `SUM(DISTINCT)` / ungrouped CTE | 89 / 47 / 230 / 954 orders wrong |
-| Repair benchmark (10 broken queries; round-1 vs guided) | reproduce with `uv run --locked python -m rowflow.eval_repair`; results in `docs/repair-eval.json` |
+| Repair benchmark, 10 broken queries, live Nexus Auto: round-1 pass / guided pass | **10 / 10 · 10 / 10** · 10 calls · median round 1,571.5 ms (`docs/repair-eval.json`) |
+| Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
 | Run creation (ingest, reference, load, baseline) | ≈ 0.2 s |
 | Each custom SQL check | ≈ 15–21 ms |
 
-Figures are pinned in the test suite (`api/tests/test_currency_and_benchmark.py`, `test_custom_sql.py`, `test_cli.py`). Larger-scale figures on a real public dataset are in the README.
+Every first repair candidate passed the local oracle, so the counterexample rounds were not needed in this run (the round-2 recovery path is covered by mocked tests). Figures are pinned in the test suite (`api/tests/test_currency_and_benchmark.py`, `test_custom_sql.py`, `test_cli.py`). Larger-scale figures on a real public dataset are in the README.
 
 ## Why the verdicts can be trusted
 

@@ -1,0 +1,243 @@
+{
+  "generated_at": "2026-12-19T19:22:43Z",
+  "source": "live",
+  "model_requested": "auto",
+  "rounds_allowed": 3,
+  "round_timeout_seconds": 12.0,
+  "call_budget": 20,
+  "benchmark": {
+    "seed": 20261219,
+    "currency": "USD",
+    "orders": 2000,
+    "items": 3978,
+    "payments": 2468,
+    "source_cents": 50470459
+  },
+  "queries": [
+    {
+      "key": "inner_join",
+      "label": "INNER JOIN drops orders without items",
+      "initial_mismatch_count": 89,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1451,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id"
+    },
+    {
+      "key": "coalesce_zero",
+      "label": "COALESCE(SUM, 0) turns missing payments into 0",
+      "initial_mismatch_count": 47,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1277,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents AS paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id\n),\nit AS (\n  SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id\n)\nSELECT o.order_id,\n       pay.paid_cents AS paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id"
+    },
+    {
+      "key": "sum_distinct",
+      "label": "SUM(DISTINCT) drops equal payments",
+      "initial_mismatch_count": 230,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "glm-5p3",
+          "elapsed_ms": 1910,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id"
+    },
+    {
+      "key": "ungrouped_cte",
+      "label": "Ungrouped CTE join repeats payments per item",
+      "initial_mismatch_count": 954,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1511,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH item_counts AS (\n  SELECT order_id, COUNT(*) AS item_count\n  FROM items\n  GROUP BY order_id\n),\npayment_totals AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments\n  GROUP BY order_id\n)\nSELECT o.order_id,\n       p.paid_cents,\n       COALESCE(i.item_count, 0) AS item_count,\n       COALESCE(p.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN item_counts i ON i.order_id = o.order_id\nLEFT JOIN payment_totals p ON p.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH item_counts AS (\n  SELECT order_id, COUNT(*) AS item_count\n  FROM items\n  GROUP BY order_id\n),\npayment_totals AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments\n  GROUP BY order_id\n)\nSELECT o.order_id,\n       p.paid_cents,\n       COALESCE(i.item_count, 0) AS item_count,\n       COALESCE(p.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN item_counts i ON i.order_id = o.order_id\nLEFT JOIN payment_totals p ON p.order_id = o.order_id"
+    },
+    {
+      "key": "inner_join_payments",
+      "label": "INNER JOIN to payments drops unpaid orders",
+      "initial_mismatch_count": 47,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 2226,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH item_counts AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_totals AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_counts i ON i.order_id = o.order_id LEFT JOIN payment_totals p ON p.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH item_counts AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_totals AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_counts i ON i.order_id = o.order_id LEFT JOIN payment_totals p ON p.order_id = o.order_id"
+    },
+    {
+      "key": "group_by_payment_id",
+      "label": "GROUP BY adds payment_id (one row per payment)",
+      "initial_mismatch_count": 436,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1632,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id"
+    },
+    {
+      "key": "wrong_join_key",
+      "label": "Join on the wrong payment key",
+      "initial_mismatch_count": 1953,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "glm-5p3",
+          "elapsed_ms": 1853,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id"
+    },
+    {
+      "key": "count_as_cents",
+      "label": "COUNT(payments) reported as paid_cents",
+      "initial_mismatch_count": 2000,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1366,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH pay AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id), itm AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) SELECT o.order_id, pay.paid_cents, COALESCE(itm.item_count, 0) AS item_count, COALESCE(pay.payment_count, 0) AS payment_count FROM orders o LEFT JOIN pay ON pay.order_id = o.order_id LEFT JOIN itm ON itm.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH pay AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id), itm AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) SELECT o.order_id, pay.paid_cents, COALESCE(itm.item_count, 0) AS item_count, COALESCE(pay.payment_count, 0) AS payment_count FROM orders o LEFT JOIN pay ON pay.order_id = o.order_id LEFT JOIN itm ON itm.order_id = o.order_id"
+    },
+    {
+      "key": "units_not_cents",
+      "label": "Currency units reported instead of integer cents",
+      "initial_mismatch_count": 1953,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "glm-5p3",
+          "elapsed_ms": 1753,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id"
+    },
+    {
+      "key": "swapped_counts",
+      "label": "item_count and payment_count swapped",
+      "initial_mismatch_count": 1195,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1330,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id),\nit AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH pay AS (\n  SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count\n  FROM payments GROUP BY order_id),\nit AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id)\nSELECT o.order_id,\n       pay.paid_cents,\n       COALESCE(it.item_count, 0) AS item_count,\n       COALESCE(pay.payment_count, 0) AS payment_count\nFROM orders o\nLEFT JOIN it ON it.order_id = o.order_id\nLEFT JOIN pay ON pay.order_id = o.order_id"
+    }
+  ],
+  "summary": {
+    "queries": 10,
+    "completed": 10,
+    "round1_passed": 10,
+    "round1_pass_rate": 1.0,
+    "guided_passed": 10,
+    "guided_pass_rate": 1.0,
+    "median_round_latency_ms": 1571.5,
+    "total_model_calls": 10,
+    "served_models": {
+      "deepseek-v4p1-flash-1214-ultrafast": 7,
+      "glm-5p3": 3
+    },
+    "total_elapsed_ms": 19859
+  }
+}
