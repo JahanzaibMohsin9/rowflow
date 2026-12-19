@@ -38,3 +38,19 @@ def post_run(client: TestClient, prefix: str, **form: str) -> object:
         },
         data=form,
     )
+
+
+def post_run_preview(client: TestClient, prefix: str, **form: str) -> object:
+    return client.post(
+        "/api/runs/preview",
+        files={
+            "orders": (f"{prefix}_orders.csv", fx(f"{prefix}_orders.csv"), "text/csv"),
+            "items": (f"{prefix}_items.csv", fx(f"{prefix}_items.csv"), "text/csv"),
+            "payments": (
+                f"{prefix}_payments.csv",
+                fx(f"{prefix}_payments.csv"),
+                "text/csv",
+            ),
+        },
+        data=form,
+    )

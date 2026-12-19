@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from . import engine, reports
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
-from .ingestion import MAX_FILE_BYTES, ingest
+from .ingestion import MAX_FILE_BYTES, ingest, preview_mapping
 from .reference import build_reference
 from .runs import Run, RunStore, new_run_id, new_run_secret
 from .sample import Sample, analyze_sample
@@ -23,6 +23,7 @@ from .schemas import (
     CompareOut,
     CompareRequest,
     FilterName,
+    MappingPreview,
     OrdersPage,
     RunCreated,
     StrategyKey,
@@ -75,6 +76,36 @@ def sample() -> Sample:
     return analyze_sample()
 
 
+def _uploaded(orders: UploadFile, items: UploadFile, payments: UploadFile) -> dict[str, bytes]:
+    uploaded = {}
+    for role, upload in (("orders", orders), ("items", items), ("payments", payments)):
+        content = upload.file.read(MAX_FILE_BYTES + 1)
+        if len(content) > MAX_FILE_BYTES:
+            raise TooLarge(
+                f"{role} file exceeds the 25 MiB limit",
+                file=role,
+                limit_bytes=MAX_FILE_BYTES,
+            )
+        uploaded[role] = content
+    return uploaded
+
+
+@app.post("/api/runs/preview", response_model=MappingPreview)
+def preview(
+    orders: Annotated[UploadFile, File()],
+    items: Annotated[UploadFile, File()],
+    payments: Annotated[UploadFile, File()],
+    mapping: Annotated[str | None, Form()] = None,
+) -> MappingPreview:
+    """Header-only mapping check before any analysis runs."""
+    uploaded = _uploaded(orders, items, payments)
+    return MappingPreview(
+        mapping=preview_mapping(
+            uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
+        )
+    )
+
+
 @app.post("/api/runs", status_code=201, response_model=RunCreated)
 def create_run(
     orders: Annotated[UploadFile, File()],
@@ -91,16 +122,7 @@ def create_run(
     if currency != "BRL":
         raise InvalidInput("only BRL is supported", field="currency", expected=["BRL"])
 
-    uploaded = {}
-    for role, upload in (("orders", orders), ("items", items), ("payments", payments)):
-        content = upload.file.read(MAX_FILE_BYTES + 1)
-        if len(content) > MAX_FILE_BYTES:
-            raise TooLarge(
-                f"{role} file exceeds the 25 MiB limit",
-                file=role,
-                limit_bytes=MAX_FILE_BYTES,
-            )
-        uploaded[role] = content
+    uploaded = _uploaded(orders, items, payments)
 
     ingested = ingest(
         uploaded["orders"], uploaded["items"], uploaded["payments"], mapping

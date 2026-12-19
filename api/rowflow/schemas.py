@@ -67,6 +67,10 @@ class Counts(BaseModel):
     estimated_joined_rows: int
 
 
+class MappingPreview(BaseModel):
+    mapping: dict[str, dict[str, str]]
+
+
 class RunCreated(BaseModel):
     run_id: str
     metric: str

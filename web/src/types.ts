@@ -1,0 +1,150 @@
+// API contract types, hand-written against the FastAPI /openapi.json
+// schema (rowflow/schemas.py). Cents are integer counts; a value that
+// exceeds the JS safe-integer range arrives as a string.
+
+export type Cents = number | string;
+export type StrategyKey = "naive_join" | "distinct_amounts" | "group_children";
+export type FilterName = "all" | "changed" | "missing" | "equal_payments";
+
+export interface CheckResult {
+  name: string;
+  label: string;
+  passed: boolean;
+  mismatch_count: number;
+  sample_ids: string[];
+}
+
+export interface StrategyTotals {
+  reported_cents: Cents;
+  difference_cents: Cents;
+  orders_reported: number;
+}
+
+export interface StrategyReport {
+  strategy: StrategyKey;
+  label: string;
+  provenance: string;
+  sql: string;
+  elapsed_ms: number;
+  totals: StrategyTotals;
+  checks: CheckResult[];
+  passed: boolean;
+}
+
+export interface StrategySummary {
+  key: StrategyKey;
+  label: string;
+  why: string;
+}
+
+export interface RunWarning {
+  kind: string;
+  count: number;
+  sample: string[];
+  item_count?: number | null;
+  payment_count?: number | null;
+}
+
+export interface SourceSummary {
+  payment_records: number;
+  payment_cents: Cents;
+  orders_without_items: number;
+  orders_without_payments: number;
+  orders_with_equal_payment_amounts: number;
+}
+
+export interface RunCreated {
+  run_id: string;
+  metric: string;
+  currency: string;
+  mapping: Record<string, Record<string, string>>;
+  counts: {
+    orders: number;
+    items: number;
+    payments: number;
+    estimated_joined_rows: number;
+  };
+  source: SourceSummary;
+  warnings: RunWarning[];
+  blocked: string | null;
+  baseline: StrategyReport;
+  strategies: StrategySummary[];
+}
+
+export interface OrderSummary {
+  key: string;
+  order_id: string;
+  items: number;
+  payments: number;
+  distinct_amounts: number;
+  source_cents: Cents | null;
+  reported_cents: Cents | null;
+  difference_cents: Cents | null;
+  equal_amounts: boolean;
+  missing_payments: boolean;
+  changed: boolean;
+}
+
+export interface OrdersPage {
+  strategy: StrategyKey;
+  filter: FilterName;
+  total: number;
+  mismatch_count: number;
+  orders: OrderSummary[];
+  next_cursor: string | null;
+}
+
+export interface TracePlan {
+  strategy: StrategyKey;
+  label: string;
+  reported_cents: Cents | null;
+  why: string;
+  payment_copies: {
+    payment_id: string;
+    cents: Cents;
+    copies: number;
+  }[];
+}
+
+export interface OrderTrace {
+  key: string;
+  order_id: string;
+  source: {
+    orders_csv_row: number;
+    item_csv_rows: number[];
+    payment_csv_rows: number[];
+    item_ids: string[];
+    payments: { payment_id: string; cents: Cents }[];
+    paid_cents: Cents | null;
+  };
+  join: {
+    pair_count: number;
+    pairs: { item_id: string | null; payment_id: string | null }[];
+    truncated: boolean;
+  };
+  plans: TracePlan[];
+}
+
+export interface CompareResult {
+  results: StrategyReport[];
+  advisory: null;
+}
+
+export interface MappingPreview {
+  mapping: Record<string, Record<string, string>>;
+}
+
+export interface ApiError {
+  error: string;
+  message: string;
+  file?: string;
+  row?: number;
+  column?: string;
+  field?: string;
+  expected?: string[];
+  fields?: string[];
+  also_matched?: string[];
+  first_seen_row?: number;
+  limit_rows?: number;
+  actual_rows?: number;
+}

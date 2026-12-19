@@ -173,24 +173,36 @@ def _key(value: str, role: str, field: str, column: str, row_no: int) -> str:
             row=row_no,
             column=column,
         )
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise InvalidInput(
+            f"{role}.{field} contains control characters",
+            file=role,
+            row=row_no,
+            column=column,
+        )
     return value
+
+
+def _read_header(content: bytes, role: str) -> tuple[list[str], Any]:
+    text = read_bounded(content, role)
+    reader = csv.reader(StringIO(text, newline=""))
+    try:
+        header = next(reader, None)
+    except csv.Error as exc:
+        raise TooLarge(f"{role} file has an oversized field: {exc}", file=role) from None
+    if header is None:
+        raise InvalidInput(f"{role} file has no header row", file=role)
+    names = [h.strip() for h in header]
+    dup = _dup_or_none(names)
+    if dup:
+        raise InvalidInput("duplicate column name", file=role, column=dup)
+    return names, reader
 
 
 def parse_orders(
     content: bytes, explicit: dict[str, str] | None
 ) -> tuple[dict[str, str], list[OrderRow]]:
-    text = read_bounded(content, "orders")
-    reader = csv.reader(StringIO(text, newline=""))
-    try:
-        header = next(reader, None)
-    except csv.Error as exc:
-        raise TooLarge(f"orders file has an oversized field: {exc}", file="orders") from None
-    if header is None:
-        raise InvalidInput("orders file has no header row", file="orders")
-    names = [h.strip() for h in header]
-    dup = _dup_or_none(names)
-    if dup:
-        raise InvalidInput("duplicate column name", file="orders", column=dup)
+    names, reader = _read_header(content, "orders")
     mapping = _resolve_mapping("orders", names, explicit)
     idx = names.index(mapping["order_id"])
     out: list[OrderRow] = []
@@ -218,18 +230,7 @@ def parse_orders(
 def parse_items(
     content: bytes, explicit: dict[str, str] | None
 ) -> tuple[dict[str, str], list[ItemRow]]:
-    text = read_bounded(content, "items")
-    reader = csv.reader(StringIO(text, newline=""))
-    try:
-        header = next(reader, None)
-    except csv.Error as exc:
-        raise TooLarge(f"items file has an oversized field: {exc}", file="items") from None
-    if header is None:
-        raise InvalidInput("items file has no header row", file="items")
-    names = [h.strip() for h in header]
-    dup = _dup_or_none(names)
-    if dup:
-        raise InvalidInput("duplicate column name", file="items", column=dup)
+    names, reader = _read_header(content, "items")
     mapping = _resolve_mapping("items", names, explicit)
     oid = names.index(mapping["order_id"])
     iid = names.index(mapping["item_id"])
@@ -259,20 +260,7 @@ def parse_items(
 def parse_payments(
     content: bytes, explicit: dict[str, str] | None
 ) -> tuple[dict[str, str], list[PaymentRow]]:
-    text = read_bounded(content, "payments")
-    reader = csv.reader(StringIO(text, newline=""))
-    try:
-        header = next(reader, None)
-    except csv.Error as exc:
-        raise TooLarge(
-            f"payments file has an oversized field: {exc}", file="payments"
-        ) from None
-    if header is None:
-        raise InvalidInput("payments file has no header row", file="payments")
-    names = [h.strip() for h in header]
-    dup = _dup_or_none(names)
-    if dup:
-        raise InvalidInput("duplicate column name", file="payments", column=dup)
+    names, reader = _read_header(content, "payments")
     mapping = _resolve_mapping("payments", names, explicit)
     oid = names.index(mapping["order_id"])
     pid = names.index(mapping["payment_id"])
@@ -367,3 +355,23 @@ def ingest(
         payments=tuple(payments),
         mapping={"orders": orders_map, "items": items_map, "payments": payments_map},
     )
+
+
+def preview_mapping(
+    orders_csv: bytes,
+    items_csv: bytes,
+    payments_csv: bytes,
+    mapping_json: str | None = None,
+) -> dict[str, dict[str, str]]:
+    """Resolve the column mapping from headers only, before any analysis.
+    No data rows are parsed, kept or executed."""
+    explicit = _explicit_mapping(mapping_json)
+    mapping: dict[str, dict[str, str]] = {}
+    for role, content in (
+        ("orders", orders_csv),
+        ("items", items_csv),
+        ("payments", payments_csv),
+    ):
+        names, _reader = _read_header(content, role)
+        mapping[role] = _resolve_mapping(role, names, explicit[role])
+    return mapping

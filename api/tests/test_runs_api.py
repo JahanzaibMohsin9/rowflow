@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from conftest import post_run
+from conftest import post_run, post_run_preview
 
 from rowflow import ingestion, main
 from rowflow import reference as reference_mod
@@ -322,3 +322,42 @@ def test_explicit_mapping_accepted_through_upload(client):
     )
     data = create(client, mapping=mapping)
     assert data["mapping"]["payments"]["amount"] == "payment_value"
+
+
+def test_preview_reports_mapping_without_creating_a_run(client):
+    from rowflow import main
+
+    before = len(main.store)
+    response = post_run_preview(client, "basic")
+    assert response.status_code == 200
+    assert response.json()["mapping"] == {
+        "orders": {"order_id": "order_id"},
+        "items": {"order_id": "order_id", "item_id": "order_item_id"},
+        "payments": {
+            "order_id": "order_id",
+            "payment_id": "payment_sequential",
+            "amount": "payment_value",
+        },
+    }
+    assert len(main.store) == before
+
+
+def test_preview_rejects_ambiguous_mapping_without_creating_a_run(client):
+    from rowflow import main
+
+    before = len(main.store)
+    response = client.post(
+        "/api/runs/preview",
+        files={
+            "orders": ("o.csv", b"order_id\nX-1\n", "text/csv"),
+            "items": ("i.csv", b"order_id,order_item_id,item_id\nX-1,1,1\n", "text/csv"),
+            "payments": (
+                "p.csv",
+                b"order_id,payment_sequential,payment_value\nX-1,1,1.00\n",
+                "text/csv",
+            ),
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "invalid_input"
+    assert len(main.store) == before
