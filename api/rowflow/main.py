@@ -23,8 +23,12 @@ from . import (
     benchmark,
     custom_sql,
     exports,
+    general_benchmarks,
+    general_runs,
+    general_sql,
     pipeline,
     ratelimit,
+    repair_race,
     repair_sql,
     reports,
     settings,
@@ -58,9 +62,12 @@ app = FastAPI(title="RowFlow", version="0.2.0")
 store = RunStore(
     ttl_seconds=settings.LIMITS["idle_seconds"], max_runs=settings.LIMITS["max_runs"]
 )
+# Second vertical (any-table conservation): its own store, engine untouched.
+general_store = general_runs.GeneralRunStore()
 UPLOAD_PATHS = ("/api/runs", "/api/runs/preview")
 # Public-demo guardrails (never applied in local mode): per-IP sliding windows.
 repair_limiter = ratelimit.RateLimiter(limit=3, window_seconds=10 * 60)
+race_limiter = ratelimit.RateLimiter(limit=3, window_seconds=10 * 60)
 advice_limiter = ratelimit.RateLimiter(limit=10, window_seconds=10 * 60)
 
 
@@ -407,6 +414,140 @@ def export_run(run_id: str, strategy: str) -> Response:
 @app.delete("/api/runs/{run_id}", status_code=204)
 def delete_run(run_id: str) -> Response:
     store.delete(run_id)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- general
+# Any-table conservation vertical. Strictly additive: separate store, separate
+# modules; the orders/items/payments routes above are unchanged.
+
+
+@app.get("/api/general/presets")
+def general_presets() -> list[dict]:
+    """Three original multi-domain datasets with their contracts and broken
+    analyst SQL presets (metadata only; no run is created)."""
+    return general_benchmarks.metadata()
+
+
+def _general_upload(uploads: list[UploadFile]) -> dict[str, bytes]:
+    if not (general_oracle_min <= len(uploads) <= general_oracle_max):
+        raise InvalidInput(
+            f"provide {general_oracle_min} to {general_oracle_max} CSV files",
+            field="files",
+            count=len(uploads),
+        )
+    limit = min(MAX_FILE_BYTES, settings.LIMITS["max_file_bytes"])
+    files: dict[str, bytes] = {}
+    for upload in uploads:
+        content = upload.file.read(limit + 1)
+        if len(content) > limit:
+            raise TooLarge(
+                f"{upload.filename or 'file'} exceeds the {limit / (1024 * 1024):g} MiB limit",
+                limit_bytes=limit,
+            )
+        files[upload.filename or "table.csv"] = content
+    return files
+
+
+general_oracle_min = 2
+general_oracle_max = 4
+
+
+@app.post("/api/general/runs", status_code=201)
+def create_general_run(
+    files: Annotated[list[UploadFile], File()],
+    contract: Annotated[str, Form()],
+) -> dict:
+    """2 to 4 arbitrary CSV files plus a JSON conservation contract."""
+    run = general_runs.build_general_run(_general_upload(files), contract)
+    general_store.add(run)
+    return general_runs.run_summary(run)
+
+
+@app.post("/api/general/runs/preset/{key}", status_code=201)
+def create_general_preset_run(key: str) -> dict:
+    if key not in general_benchmarks.BENCHMARK_KEYS:
+        raise InvalidInput(
+            "unknown preset", field="key", expected=list(general_benchmarks.BENCHMARK_KEYS)
+        )
+    bench = general_benchmarks.generate(key)
+    run = general_runs.build_general_run(bench.files, bench.contract)
+    general_store.add(run)
+    summary = general_runs.run_summary(run)
+    summary["preset"] = key
+    summary["presets"] = [dict(p) for p in bench.presets]
+    return summary
+
+
+@app.post("/api/general/runs/{run_id}/check-sql")
+def check_general_run_sql(run_id: str, body: CustomSqlRequest) -> dict:
+    """Verify a user-written read-only SELECT key-by-key against the
+    independent pre-join oracle. Deterministic, local, no model call."""
+    run = general_store.get(run_id)
+    result = general_sql.check_general_sql(run, body.sql)
+    if result["passed"]:
+        run.last_verified_sql = body.sql.strip()
+    return result
+
+
+@app.post("/api/general/runs/{run_id}/race-repair", response_model=repair_race.RaceOut)
+async def general_race_repair(
+    run_id: str, body: RepairSqlRequest, request: Request
+) -> repair_race.RaceOut:
+    """4-lane parallel repair race. Opt-in (consent), atomic per-run quota,
+    public-demo per-IP limit. Every lane's SQL is judged by the oracle."""
+    run = general_store.get(run_id)
+    if not body.consent:
+        raise InvalidInput(
+            "consent is required to send the SQL, schema and anonymized failure shapes to Fireworks",
+            field="consent",
+        )
+    custom_sql.validate_sql(body.sql)
+    if settings.PUBLIC_DEMO and not race_limiter.allow(_client_ip(request)):
+        raise RateLimited(
+            "Too many repair-race requests from this address; try again later",
+            retry_after_seconds=race_limiter.window,
+        )
+    with run.lock:
+        if run.race_calls >= repair_race.PER_RUN_LIMIT:
+            return repair_race.RaceOut(
+                status="rate_limited",
+                note=f"Race limit reached for this run ({repair_race.PER_RUN_LIMIT} requests)",
+            )
+        if advisor.load_api_key() is None:
+            return repair_race.RaceOut(
+                status="unavailable",
+                note="No Fireworks API key configured; the deterministic oracle still works",
+            )
+        run.race_calls += 1
+    result = await repair_race.race(run, body.sql)
+    if result.status == "verified" and result.final_sql:
+        run.last_verified_sql = result.final_sql
+    return result
+
+
+@app.get("/api/general/runs/{run_id}/export")
+def export_general_run(run_id: str, sql: str | None = None) -> Response:
+    """Verified repaired.sql + independent assert_conservation.sql +
+    reconciliation_report.json for a query that passes every check."""
+    run = general_store.get(run_id)
+    candidate = sql if sql is not None else run.last_verified_sql
+    if candidate is None:
+        raise RunBlocked(
+            "No verified query yet: run a check or the repair race first",
+            reason="not_verified",
+        )
+    filename, blob = general_sql.build_general_export(run, candidate)
+    return Response(
+        content=blob,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.delete("/api/general/runs/{run_id}", status_code=204)
+def delete_general_run(run_id: str) -> Response:
+    general_store.delete(run_id)
     return Response(status_code=204)
 
 
