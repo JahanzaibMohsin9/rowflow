@@ -88,6 +88,9 @@ def test_preset_inner_join_drops_the_order_without_items(client):
     assert body["mismatches"] == [
         {
             "order_id": "C-9",
+            "order_key": body["mismatches"][0]["order_key"],
+            "result_rows": 0,
+            "contributions": [],
             "source_cents": 3600,
             "reported_cents": None,
             "difference_cents": None,
@@ -113,6 +116,9 @@ def test_preset_sum_distinct_drops_an_equal_payment(client):
     assert body["mismatches"] == [
         {
             "order_id": "00042",
+            "order_key": body["mismatches"][0]["order_key"],
+            "result_rows": 1,
+            "contributions": [],
             "source_cents": 47878,
             "reported_cents": 23939,
             "difference_cents": -23939,
@@ -146,6 +152,7 @@ def test_presets_are_served_and_all_fail_on_the_benchmark(client):
         "coalesce_zero",
         "sum_distinct",
         "ungrouped_cte",
+        "group_by_payment_id",
     ]
     rid = client.post("/api/runs/demo-benchmark").json()["run_id"]
     for p in presets:
@@ -154,6 +161,39 @@ def test_presets_are_served_and_all_fail_on_the_benchmark(client):
         assert body["mismatch_total"] > 0
         assert len(body["mismatches"]) <= custom_sql.MISMATCH_LIST
     assert check(client, rid, GROUPED_OK).json()["passed"] is True
+
+
+def test_split_payments_keep_their_sum_and_exact_trace_when_sorted(client):
+    run = client.post("/api/runs/demo-benchmark").json()
+    assert run["benchmark"]
+    rid = run["run_id"]
+    sql = preset("group_by_payment_id")
+    asc = check(client, rid, sql + " ORDER BY paid_cents ASC").json()
+    desc = check(client, rid, sql + " ORDER BY paid_cents DESC").json()
+    assert asc["rows_returned"] == 2515
+    assert asc["totals"]["difference_cents"] == 0
+    assert asc["mismatch_total"] == 436
+    assert set(failed(asc)) == {"one_row_per_order"}
+    assert asc["mismatches"] == desc["mismatches"]
+    for m in asc["mismatches"]:
+        assert m["result_rows"] == len(m["contributions"]) > 1
+        assert sum(m["contributions"]) == m["reported_cents"] == m["source_cents"]
+    sample = asc["mismatches"][0]
+    trace = client.get(f"/api/runs/{rid}/orders/{sample['order_key']}").json()
+    assert trace["order_id"] == sample["order_id"]
+
+
+def test_null_duplicates_stay_null_and_evidence_is_bounded(client):
+    rid = run_id(client)
+    sql = f"SELECT * FROM ({GROUPED_OK})" + (
+        " UNION ALL SELECT 'D-1', NULL, 1, 0" * 5
+    )
+    body = check(client, rid, sql).json()
+    assert not body["passed"]
+    m = body["mismatches"][0]
+    assert m["result_rows"] == 6
+    assert m["contributions"] == [None] * 4
+    assert m["reported_cents"] is None and m["difference_cents"] is None
 
 
 # ---------------------------------------------------------------- sandbox

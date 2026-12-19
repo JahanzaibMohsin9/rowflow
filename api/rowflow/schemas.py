@@ -83,6 +83,7 @@ class MappingPreview(BaseModel):
 
 
 class RunCreated(BaseModel):
+    benchmark: bool = False
     run_id: str
     metric: str
     currency: str
@@ -171,6 +172,9 @@ class CustomSqlTotals(BaseModel):
 
 
 class CustomSqlMismatch(BaseModel):
+    order_key: str | None
+    result_rows: int
+    contributions: list[Cents | None]
     order_id: str
     source_cents: Cents | None
     reported_cents: Cents | None

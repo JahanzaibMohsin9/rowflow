@@ -5,7 +5,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import RunView from "./RunView";
-import type { CustomSqlResult, OrdersPage, RunCreated, SqlPreset, StrategyReport } from "./types";
+import type {
+  CustomSqlResult,
+  OrdersPage,
+  RunCreated,
+  SqlPreset,
+  StrategyReport,
+} from "./types";
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -93,8 +99,18 @@ const empty: OrdersPage = {
 };
 
 const presets: SqlPreset[] = [
-  { key: "inner_join", label: "INNER JOIN drops orders without items", why: "w1", sql: "SELECT 1 -- inner" },
-  { key: "sum_distinct", label: "SUM(DISTINCT) drops equal payments", why: "Two payments collapse.", sql: "SELECT 2 -- distinct" },
+  {
+    key: "inner_join",
+    label: "INNER JOIN drops orders without items",
+    why: "w1",
+    sql: "SELECT 1 -- inner",
+  },
+  {
+    key: "sum_distinct",
+    label: "SUM(DISTINCT) drops equal payments",
+    why: "Two payments collapse.",
+    sql: "SELECT 2 -- distinct",
+  },
 ];
 
 const result: CustomSqlResult = {
@@ -104,8 +120,20 @@ const result: CustomSqlResult = {
   rows_returned: 5,
   totals: { source_cents: 70368, reported_cents: 46429, difference_cents: -23939 },
   checks: [
-    { name: "order_set", label: "Result contains exactly the source orders", passed: true, mismatch_count: 0, sample_ids: [] },
-    { name: "amount_per_order", label: "Payment amount per order matches the independent total", passed: false, mismatch_count: 1, sample_ids: ["00042"] },
+    {
+      name: "order_set",
+      label: "Result contains exactly the source orders",
+      passed: true,
+      mismatch_count: 0,
+      sample_ids: [],
+    },
+    {
+      name: "amount_per_order",
+      label: "Payment amount per order matches the independent total",
+      passed: false,
+      mismatch_count: 1,
+      sample_ids: ["00042"],
+    },
   ],
   passed: false,
   mismatch_total: 1,
@@ -167,9 +195,9 @@ it("runs a broken preset and names the wrong order and its drift, locally", asyn
   expect(within(row).getByText("$239.39")).toBeTruthy();
   expect(within(row).getByText("-$239.39")).toBeTruthy();
   await waitFor(() =>
-    expect(
-      within(drawer).getByText("Group by order").closest("p")?.textContent,
-    ).toContain("$703.68 · passes every check"),
+    expect(within(drawer).getByText("Group by order").closest("p")?.textContent).toContain(
+      "$703.68 · passes every check",
+    ),
   );
   // The comparison plan is computed locally — never an advisor request.
   expect(compareRun).toHaveBeenCalledTimes(1);
@@ -207,7 +235,6 @@ it("is unavailable when the run is blocked by orphan rows", () => {
     (screen.getByRole("button", { name: /Test custom SQL/ }) as HTMLButtonElement).disabled,
   ).toBe(true);
 });
-
 
 describe("counterexample-guided repair via Fireworks Nexus (opt-in)", () => {
   const verified = {
@@ -250,14 +277,14 @@ describe("counterexample-guided repair via Fireworks Nexus (opt-in)", () => {
     // No repair call until the box is ticked; the consent text states what is sent.
     const button = within(drawer).getByRole("button", { name: /Repair with Fireworks Nexus/ });
     expect((button as HTMLButtonElement).disabled).toBe(true);
-    expect(within(drawer).getByText(/never order IDs or rows/)).toBeTruthy();
+    expect(within(drawer).getByText(/verbatim, including comments and literals/)).toBeTruthy();
     fireEvent.click(within(drawer).getByRole("checkbox", { name: /Send this SQL/ }));
     expect((button as HTMLButtonElement).disabled).toBe(false);
     expect(repairSql).not.toHaveBeenCalled();
 
     fireEvent.click(button);
     await waitFor(() =>
-      expect(repairSql).toHaveBeenCalledWith("run-1", "SELECT 2 -- distinct", true)
+      expect(repairSql).toHaveBeenCalledWith("run-1", "SELECT 2 -- distinct", true),
     );
     // Receipt: chain 1 → 47 → 0, served model, latency, per-round outcome.
     expect(await within(drawer).findByText(/Repair verified in round 2/)).toBeTruthy();
@@ -266,12 +293,27 @@ describe("counterexample-guided repair via Fireworks Nexus (opt-in)", () => {
     expect(within(drawer).getByText(/47 wrong · amount_per_order/)).toBeTruthy();
     expect(within(drawer).getAllByText("pass · 0 mismatches").length).toBeGreaterThan(0);
 
-    // Apply verified SQL replaces the editor contents with the verified query.
+    checkSql.mockResolvedValueOnce({
+      ...result,
+      passed: true,
+      mismatch_total: 0,
+      mismatches: [],
+      totals: { source_cents: 70368, reported_cents: 70368, difference_cents: 0 },
+    });
+    // Apply verified SQL replaces the editor contents and rechecks it.
     fireEvent.click(within(drawer).getByRole("button", { name: /Apply verified SQL/ }));
     expect((within(drawer).getByLabelText("Custom SQL") as HTMLTextAreaElement).value).toBe(
-      "SELECT fixed_sql FROM orders"
+      "SELECT fixed_sql FROM orders",
     );
-    expect(within(drawer).getByRole("button", { name: /Applied to editor/ })).toBeTruthy();
+    expect(
+      await within(drawer).findByRole("button", { name: /Applied to editor/ }),
+    ).toBeTruthy();
+    expect(checkSql).toHaveBeenLastCalledWith("run-1", verified.final_sql);
+    expect(within(drawer).getByText("1 → 0 mismatches")).toBeTruthy();
+    const download = within(drawer).getByRole("link", { name: "Download Nexus SQL" });
+    expect(decodeURIComponent(download.getAttribute("href")!.split(",")[1])).toBe(
+      verified.final_sql,
+    );
   });
 
   it("shows an honest degraded status and the recorded replay when no key is configured", async () => {
@@ -288,30 +330,68 @@ describe("counterexample-guided repair via Fireworks Nexus (opt-in)", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: /Run check/ }));
     await within(drawer).findByText(/1 order wrong/);
     fireEvent.click(within(drawer).getByRole("checkbox", { name: /Send this SQL/ }));
-    fireEvent.click(within(drawer).getByRole("button", { name: /Repair with Fireworks Nexus/ }));
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /Repair with Fireworks Nexus/ }),
+    );
 
     expect(await within(drawer).findByText(/Repair advisor unavailable/)).toBeTruthy();
     expect(within(drawer).getByText(/No Fireworks API key configured/)).toBeTruthy();
     // Recorded receipt is clearly labelled as not a live call.
     expect(
-      within(drawer).getByText(/Recorded replay — measured 2026-12-20T00:00:00Z/)
+      within(drawer).getByText(/Recorded replay — measured 2026-12-20T00:00:00Z/),
     ).toBeTruthy();
     expect(within(drawer).getByText(/recorded-model · 900 ms/)).toBeTruthy();
-    fireEvent.click(within(drawer).getAllByRole("button", { name: /Apply verified SQL/ })[0]);
+    fireEvent.click(
+      within(drawer).getAllByRole("button", { name: /Load recorded SQL and recheck/ })[0],
+    );
     expect((within(drawer).getByLabelText("Custom SQL") as HTMLTextAreaElement).value).toBe(
-      "SELECT recorded_fix FROM orders"
+      "SELECT recorded_fix FROM orders",
     );
   });
 
   it("reports a refused repair request without crashing", async () => {
     repairSql.mockRejectedValueOnce(
-      new api.ApiFailure(422, { error: "invalid_input", message: "consent is required" })
+      new api.ApiFailure(422, { error: "invalid_input", message: "consent is required" }),
     );
     const drawer = await openDrawer();
     fireEvent.click(within(drawer).getByRole("button", { name: /Run check/ }));
     await within(drawer).findByText(/1 order wrong/);
     fireEvent.click(within(drawer).getByRole("checkbox", { name: /Send this SQL/ }));
-    fireEvent.click(within(drawer).getByRole("button", { name: /Repair with Fireworks Nexus/ }));
-    expect((await within(drawer).findByRole("alert")).textContent).toContain("consent is required");
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /Repair with Fireworks Nexus/ }),
+    );
+    expect((await within(drawer).findByRole("alert")).textContent).toContain(
+      "consent is required",
+    );
   });
+});
+
+it("rechecks a recorded repair without consent or a live call and rejects a stale result", async () => {
+  const drawer = await openDrawer();
+  fireEvent.click(within(drawer).getByRole("button", { name: /SUM\(DISTINCT\)/ }));
+  fireEvent.click(within(drawer).getByRole("button", { name: /Run check/ }));
+  fireEvent.click(
+    await within(drawer).findByRole("button", { name: /Replay recorded repair/ }),
+  );
+  expect(await within(drawer).findByText(/candidate failed on these orders/)).toBeTruthy();
+  expect(checkSql).toHaveBeenLastCalledWith("run-1", "SELECT recorded_fix FROM orders");
+  expect(within(drawer).queryByRole("link", { name: /Download/ })).toBeNull();
+  expect(repairSql).not.toHaveBeenCalled();
+});
+
+it("limits initial evidence and pins by opaque key even with an empty ledger", async () => {
+  const matches = Array.from({ length: 7 }, (_, i) => ({
+    ...result.mismatches[0],
+    order_id: "ID-" + i,
+    order_key: "k-" + i,
+  }));
+  checkSql.mockResolvedValueOnce({ ...result, mismatch_total: 7, mismatches: matches });
+  fetchTrace.mockRejectedValueOnce(new Error("fixture"));
+  const drawer = await openDrawer();
+  fireEvent.click(within(drawer).getByRole("button", { name: /Run check/ }));
+  const more = await within(drawer).findByRole("button", { name: "Show 7 examples" });
+  expect(within(drawer).getAllByRole("button", { name: /ID-/ })).toHaveLength(3);
+  fireEvent.click(more);
+  fireEvent.click(within(drawer).getByRole("button", { name: /ID-6/ }));
+  await waitFor(() => expect(fetchTrace).toHaveBeenCalledWith("run-1", "k-6"));
 });

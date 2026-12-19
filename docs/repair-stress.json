@@ -1,0 +1,159 @@
+{
+  "generated_at": "2026-12-19T19:55:53Z",
+  "source": "live",
+  "model_requested": "auto",
+  "rounds_allowed": 3,
+  "round_timeout_seconds": 12.0,
+  "call_budget": 6,
+  "benchmark": {
+    "seed": 20261219,
+    "currency": "USD",
+    "orders": 2000,
+    "items": 3978,
+    "payments": 2468,
+    "source_cents": 50470459
+  },
+  "queries": [
+    {
+      "key": "shifted_payments",
+      "label": "Opposite row-number sorts assign full totals to the wrong orders",
+      "initial_mismatch_count": 1952,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "glm-5p3",
+          "elapsed_ms": 9440,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id"
+    },
+    {
+      "key": "positive_distinct",
+      "label": "Deduplicating positive payments drops split tenders and refunds",
+      "initial_mismatch_count": 432,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "glm-5p3",
+          "elapsed_ms": 10607,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "SELECT o.order_id, p.paid_cents, COALESCE(ic.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON o.order_id = p.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) ic ON o.order_id = ic.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(ic.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON o.order_id = p.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) ic ON o.order_id = ic.order_id"
+    },
+    {
+      "key": "first_tender",
+      "label": "A window keeps only the first payment after computing the count",
+      "initial_mismatch_count": 483,
+      "status": "timeout",
+      "round1_passed": false,
+      "guided_passed": false,
+      "rounds": [
+        {
+          "round": 1,
+          "model": null,
+          "elapsed_ms": 12013,
+          "passed": false,
+          "mismatch_count": null,
+          "failed_checks": [],
+          "sql": null,
+          "error": "timeout"
+        }
+      ],
+      "final_sql": null
+    },
+    {
+      "key": "rounded_allocation",
+      "label": "An even split across items rounds each share before reassembly",
+      "initial_mismatch_count": 644,
+      "status": "timeout",
+      "round1_passed": false,
+      "guided_passed": false,
+      "rounds": [
+        {
+          "round": 1,
+          "model": null,
+          "elapsed_ms": 12018,
+          "passed": false,
+          "mismatch_count": null,
+          "failed_checks": [],
+          "sql": null,
+          "error": "timeout"
+        }
+      ],
+      "final_sql": null
+    },
+    {
+      "key": "paired_sequences",
+      "label": "Matching payment sequence to line number loses unpaired payments",
+      "initial_mismatch_count": 319,
+      "status": "verified",
+      "round1_passed": true,
+      "guided_passed": true,
+      "rounds": [
+        {
+          "round": 1,
+          "model": "deepseek-v4p1-flash-1214-ultrafast",
+          "elapsed_ms": 1686,
+          "passed": true,
+          "mismatch_count": 0,
+          "failed_checks": [],
+          "sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id",
+          "error": null
+        }
+      ],
+      "final_sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id"
+    },
+    {
+      "key": "refund_sign",
+      "label": "A signed negative refund is subtracted twice",
+      "initial_mismatch_count": 75,
+      "status": "timeout",
+      "round1_passed": false,
+      "guided_passed": false,
+      "rounds": [
+        {
+          "round": 1,
+          "model": null,
+          "elapsed_ms": 12004,
+          "passed": false,
+          "mismatch_count": null,
+          "failed_checks": [],
+          "sql": null,
+          "error": "timeout"
+        }
+      ],
+      "final_sql": null
+    }
+  ],
+  "summary": {
+    "queries": 6,
+    "completed": 6,
+    "round1_passed": 3,
+    "round1_pass_rate": 0.5,
+    "guided_passed": 3,
+    "guided_pass_rate": 0.5,
+    "median_round_latency_ms": 9440.0,
+    "total_model_calls": 6,
+    "served_models": {
+      "glm-5p3": 2,
+      "deepseek-v4p1-flash-1214-ultrafast": 1
+    },
+    "total_elapsed_ms": 59280
+  }
+}

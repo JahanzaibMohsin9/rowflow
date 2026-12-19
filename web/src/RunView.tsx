@@ -115,10 +115,12 @@ export default function RunView({
   run,
   onReset,
   advisorEnabled = true,
+  quickDemo = false,
 }: {
   run: RunCreated;
   onReset: () => void;
   advisorEnabled?: boolean;
+  quickDemo?: boolean;
 }) {
   const [strategy, setStrategy] = useState<StrategyKey>("naive_join");
   const [reports, setReports] = useState<Record<string, StrategyReport>>({
@@ -143,7 +145,12 @@ export default function RunView({
   const [trace, setTrace] = useState<OrderTrace | null>(null);
   const [traceError, setTraceError] = useState(false);
   const [traceAttempt, setTraceAttempt] = useState(0);
-  const [sqlOpen, setSqlOpen] = useState(false);
+  const [sqlOpen, setSqlOpen] = useState(quickDemo);
+  const [autoCheck, setAutoCheck] = useState(quickDemo);
+  function closeSql() {
+    setSqlOpen(false);
+    setAutoCheck(false);
+  }
   const firstPage = useRef(true);
   const workspace = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
@@ -306,7 +313,7 @@ export default function RunView({
     if (!scrollTick) return;
     const narrow = window.innerWidth <= 620;
     workspace.current
-      ?.querySelector(narrow ? ".flow" : ".plans")
+      ?.querySelector(sqlOpen ? ".trace-context" : narrow ? ".flow" : ".plans")
       ?.scrollIntoView?.({ block: "start" });
   }, [scrollTick]);
   // Compare the same order under each strategy, even if the current result is empty.
@@ -339,245 +346,255 @@ export default function RunView({
   }
   return (
     <CurrencyContext.Provider value={run.currency}>
-    <main className="limit" ref={workspace}>
-      <Overview
-        counts={run.counts}
-        strategy={strategy}
-        onPlan={selectStrategy}
-        summaries={summaries}
-        disabled={(key) => !reports[key] && (!!run.blocked || !!comparing)}
-      />
-      {run.blocked && (
-        <p role="alert" className="error-box">
-          Verification blocked. Some child rows reference missing orders.{" "}
-          {issues.find((w) => w.kind === "orphan_children")?.sample[0]}
-          <button onClick={onReset}>Choose files</button>
-        </p>
-      )}
-      <div className="run-tools">
-        <details className="issues">
-          <summary>
-            <InfoIcon />
-            {issues.length ? "Review data (" + issues.length + ")" : "Input details"}{" "}
-            <ChevronRight size={14} />
-          </summary>
-          <div>
-            <b>
-              {fmtInt(
-                strategy === "group_children"
-                  ? run.counts.orders
-                  : run.counts.estimated_joined_rows,
-              )}{" "}
-              join rows
-            </b>
-            {issues.map((w) => (
-              <p key={w.kind}>{warningText(w)}</p>
-            ))}
-            <p>All orders · Sum of recorded payments · {run.currency}</p>
-          </div>
-        </details>
-        {run.source.orders_with_equal_payment_amounts > 0 && (
-          <button className="find" disabled={finding} onClick={traceEqualPayments}>
-            {finding ? <Loader2 className="spin" size={15} /> : <ScanSearch size={15} />}Trace
-            equal payments
-          </button>
-        )}
-        <button
-          className="secondary"
-          aria-expanded={sqlOpen}
-          disabled={!!run.blocked}
-          onClick={() => setSqlOpen((v) => !v)}
+      <main className="limit" ref={workspace}>
+        <Overview
+          benchmark={run.benchmark}
+          counts={run.counts}
+          strategy={strategy}
+          onPlan={selectStrategy}
+          summaries={summaries}
+          disabled={(key) => !reports[key] && (!!run.blocked || !!comparing)}
         >
-          <Terminal size={15} /> Test custom SQL
-        </button>
-        {advisorEnabled && (
-        <label
-          className="consent"
-          title="Optional. Sends only aggregate counts to Fireworks when you compare. May incur charges."
-        >
-          <input
-            type="checkbox"
-            disabled={!!run.blocked || !!comparing}
-            checked={adviceConsent}
-            onChange={(e) => setAdviceConsent(e.target.checked)}
-          />
-          <Sparkles size={15} /> Ask Nexus on compare
-        </label>
-        )}
-        <button
-          className="secondary"
-          onClick={runCompare}
-          disabled={!!comparing || !!run.blocked}
-        >
-          {comparing === "all" ? (
-            <Loader2 className="spin" size={15} />
-          ) : (
-            <GitCompare size={15} />
+          {sqlOpen && !run.blocked && (
+            <CustomSql
+              runId={run.run_id}
+              autoCheck={autoCheck}
+              orderCount={run.counts.orders}
+              sourceCents={run.source.payment_cents}
+              grouped={reports.group_children}
+              onClose={closeSql}
+              onNeedGrouped={() => {
+                if (!comparing && !reports.group_children)
+                  void compute(["group_children"], "group_children");
+              }}
+              onFind={(orderId, key) => {
+                firstPage.current = false;
+                setFilter("all");
+                setSearch(orderId);
+                setSearchApplied(orderId);
+                if (key) select(key);
+                else setSelected(null);
+              }}
+            />
           )}
-          {comparing === "all" ? "Comparing…" : "Compare all strategies"}
-        </button>
-        {report?.passed && !run.blocked ? (
-          <a
-            href={exportUrl(run.run_id, strategy)}
-            className="primary"
-            download="rowflow_export.zip"
-          >
-            <Download size={15} /> Export verified bundle
-          </a>
-        ) : (
-          <a href="#verification" className="secondary status-link">
-            <TriangleAlert size={15} />
-            {failed.length ? failed.length + " failed checks" : "View checks"}
-          </a>
+        </Overview>
+        {run.blocked && (
+          <p role="alert" className="error-box">
+            Verification blocked. Some child rows reference missing orders.{" "}
+            {issues.find((w) => w.kind === "orphan_children")?.sample[0]}
+            <button onClick={onReset}>Choose files</button>
+          </p>
         )}
-      </div>
-      {sqlOpen && !run.blocked && (
-        <CustomSql
-          runId={run.run_id}
-          orderCount={run.counts.orders}
-          sourceCents={run.source.payment_cents}
-          grouped={reports.group_children}
-          onClose={() => setSqlOpen(false)}
-          onNeedGrouped={() => {
-            if (!comparing && !reports.group_children)
-              void compute(["group_children"], "group_children");
-          }}
-          onFind={(orderId) => {
-            setFilter("all");
-            setSearch(orderId);
-            workspace.current
-              ?.querySelector(".evidence")
-              ?.scrollIntoView?.({ block: "start" });
-          }}
-        />
-      )}
-      {findError && (
-        <p role="alert" className="error-box">
-          Could not load an equal-payment order. Try again or reimport the files.
-        </p>
-      )}
-      {adviceConsent && (
-        <p className="notice">
-          Comparing sends aggregate counts to Fireworks. No order IDs or records are sent. API
-          charges may apply.
-        </p>
-      )}
-      {advisory && <AdvisoryPanel advisory={advisory} />}
-      {compareError && (
-        <div className="error-box" role="alert">
-          {compareError}{" "}
-          <button onClick={() => (report ? runCompare() : compute([strategy], strategy))}>
-            Retry
-          </button>
-        </div>
-      )}
-      {!report && !compareError && (
-        <p className="notice" role="status">
-          <Loader2 className="spin" size={16} />
-          Computing locally…
-        </p>
-      )}
-      {report && (
-        <Totals
-          source={run.source.payment_cents}
-          reported={report.totals.reported_cents}
-          diff={report.totals.difference_cents}
-          wrong={wrong}
-          count={run.counts.orders}
-          passed={report.passed}
-          blocked={!!run.blocked}
-        />
-      )}
-      {selected &&
-        (traceError ? (
-          <div className="error-box" role="alert">
-            <span>Could not load the trace.</span>
-            <button onClick={() => setTraceAttempt((v) => v + 1)}>Retry</button>
-          </div>
-        ) : trace && trace.key === selected && plan ? (
-          <PaymentFlow
-            key={trace.key}
-            order={trace.order_id}
-            items={trace.source.item_ids}
-            payments={plan.payment_copies}
-            plan={plan}
-            source={centsBig(trace.source.paid_cents)}
-            details={trace}
-            onUnpin={() => setSelected(null)}
-          />
-        ) : (
-          <div className="flow pending" role="status">
-            <Loader2 className="spin" size={18} /> Tracing payments…
-          </div>
-        ))}
-      {report && (
-        <>
-          <Ledger
-            orders={orders}
-            total={page?.total ?? 0}
-            selected={selected}
-            onSelect={select}
-            filter={filter}
-            onFilter={setFilter}
-            search={search}
-            onSearch={setSearch}
-            loading={loading}
-            sql={report.sql}
-            extra={
-              <>
-                {listError && (
-                  <div className="error-box" role="alert">
-                    {listError}
-                    <button onClick={() => load(null, true)}>Retry</button>
-                  </div>
-                )}
-                {filter === "changed" && report.passed && !loading && orders.length === 0 && (
-                  <button
-                    className="secondary show-all"
-                    onClick={() => {
-                      setFilter("all");
-                      setSearch("");
-                    }}
-                  >
-                    Show all orders
-                  </button>
-                )}
-                {page?.next_cursor && (
-                  <div className="load-row">
-                    <span>
-                      {fmtInt(orders.length)} of {fmtInt(page.total)} loaded
-                    </span>
-                    <button
-                      className="secondary"
-                      disabled={loading}
-                      onClick={() => load(page.next_cursor, false)}
-                    >
-                      {loading ? "Loading…" : "Load more"}
-                    </button>
-                  </div>
-                )}
-              </>
-            }
-          />
-          <section className="panel verification" id="verification" aria-label="Checks">
-            <div className="row">
-              <h2>Verification checks</h2>
-              <span>
-                {report.label} · {report.elapsed_ms.toFixed(1)} ms
-              </span>
+        <div className="run-tools">
+          <details className="issues">
+            <summary>
+              <InfoIcon />
+              {issues.length ? "Review data (" + issues.length + ")" : "Input details"}{" "}
+              <ChevronRight size={14} />
+            </summary>
+            <div>
+              <b>
+                {fmtInt(
+                  strategy === "group_children"
+                    ? run.counts.orders
+                    : run.counts.estimated_joined_rows,
+                )}{" "}
+                join rows
+              </b>
+              {issues.map((w) => (
+                <p key={w.kind}>{warningText(w)}</p>
+              ))}
+              <p>All orders · Sum of recorded payments · {run.currency}</p>
             </div>
-            <CheckList checks={report.checks} />
-            <p>
-              {run.blocked
-                ? "Fix the missing parent orders before exporting."
-                : report.passed
-                  ? "Export includes the SQL, regression check, report and affected orders."
-                  : "Export unlocks when all checks pass. Missing payments stay null."}
-            </p>
-          </section>
-        </>
-      )}
-    </main>
+          </details>
+          {run.source.orders_with_equal_payment_amounts > 0 && (
+            <button className="find" disabled={finding} onClick={traceEqualPayments}>
+              {finding ? <Loader2 className="spin" size={15} /> : <ScanSearch size={15} />}Trace
+              equal payments
+            </button>
+          )}
+          <button
+            className="secondary"
+            aria-expanded={sqlOpen}
+            disabled={!!run.blocked}
+            onClick={() =>
+              sqlOpen
+                ? workspace.current
+                    ?.querySelector(".custom-sql")
+                    ?.scrollIntoView?.({ block: "start" })
+                : setSqlOpen(true)
+            }
+          >
+            <Terminal size={15} /> {sqlOpen ? "Back to custom SQL" : "Test custom SQL"}
+          </button>
+          {advisorEnabled && (
+            <label
+              className="consent"
+              title="Optional. Sends only aggregate counts to Fireworks when you compare. May incur charges."
+            >
+              <input
+                type="checkbox"
+                disabled={!!run.blocked || !!comparing}
+                checked={adviceConsent}
+                onChange={(e) => setAdviceConsent(e.target.checked)}
+              />
+              <Sparkles size={15} /> Ask Nexus on compare
+            </label>
+          )}
+          <button
+            className="secondary"
+            onClick={runCompare}
+            disabled={!!comparing || !!run.blocked}
+          >
+            {comparing === "all" ? (
+              <Loader2 className="spin" size={15} />
+            ) : (
+              <GitCompare size={15} />
+            )}
+            {comparing === "all" ? "Comparing…" : "Compare all strategies"}
+          </button>
+          {report?.passed && !run.blocked ? (
+            <a
+              href={exportUrl(run.run_id, strategy)}
+              className="primary"
+              download="rowflow_export.zip"
+            >
+              <Download size={15} /> Export {report.label} bundle
+            </a>
+          ) : (
+            <a href="#verification" className="secondary status-link">
+              <TriangleAlert size={15} />
+              {failed.length ? failed.length + " failed checks" : "View checks"}
+            </a>
+          )}
+        </div>
+        {findError && (
+          <p role="alert" className="error-box">
+            Could not load an equal-payment order. Try again or reimport the files.
+          </p>
+        )}
+        {adviceConsent && (
+          <p className="notice">
+            Comparing sends aggregate counts to Fireworks. No order IDs or records are sent. API
+            charges may apply.
+          </p>
+        )}
+        {advisory && <AdvisoryPanel advisory={advisory} />}
+        {compareError && (
+          <div className="error-box" role="alert">
+            {compareError}{" "}
+            <button onClick={() => (report ? runCompare() : compute([strategy], strategy))}>
+              Retry
+            </button>
+          </div>
+        )}
+        {!report && !compareError && (
+          <p className="notice" role="status">
+            <Loader2 className="spin" size={16} />
+            Computing locally…
+          </p>
+        )}
+        {report && (
+          <Totals
+            source={run.source.payment_cents}
+            reported={report.totals.reported_cents}
+            diff={report.totals.difference_cents}
+            wrong={wrong}
+            count={run.counts.orders}
+            passed={report.passed}
+            blocked={!!run.blocked}
+          />
+        )}
+        {selected &&
+          (traceError ? (
+            <div className="error-box" role="alert">
+              <span>Could not load the trace.</span>
+              <button onClick={() => setTraceAttempt((v) => v + 1)}>Retry</button>
+            </div>
+          ) : trace && trace.key === selected && plan ? (
+            <PaymentFlow
+              key={trace.key}
+              order={trace.order_id}
+              items={trace.source.item_ids}
+              payments={plan.payment_copies}
+              plan={plan}
+              source={centsBig(trace.source.paid_cents)}
+              details={trace}
+              onUnpin={() => setSelected(null)}
+            />
+          ) : (
+            <div className="flow pending" role="status">
+              <Loader2 className="spin" size={18} /> Tracing payments…
+            </div>
+          ))}
+        {report && (
+          <>
+            <Ledger
+              orders={orders}
+              total={page?.total ?? 0}
+              selected={selected}
+              onSelect={select}
+              filter={filter}
+              onFilter={setFilter}
+              search={search}
+              onSearch={setSearch}
+              loading={loading}
+              sql={report.sql}
+              extra={
+                <>
+                  {listError && (
+                    <div className="error-box" role="alert">
+                      {listError}
+                      <button onClick={() => load(null, true)}>Retry</button>
+                    </div>
+                  )}
+                  {filter === "changed" && report.passed && !loading && orders.length === 0 && (
+                    <button
+                      className="secondary show-all"
+                      onClick={() => {
+                        setFilter("all");
+                        setSearch("");
+                      }}
+                    >
+                      Show all orders
+                    </button>
+                  )}
+                  {page?.next_cursor && (
+                    <div className="load-row">
+                      <span>
+                        {fmtInt(orders.length)} of {fmtInt(page.total)} loaded
+                      </span>
+                      <button
+                        className="secondary"
+                        disabled={loading}
+                        onClick={() => load(page.next_cursor, false)}
+                      >
+                        {loading ? "Loading…" : "Load more"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              }
+            />
+            <section className="panel verification" id="verification" aria-label="Checks">
+              <div className="row">
+                <h2>Verification checks</h2>
+                <span>
+                  {report.label} · {report.elapsed_ms.toFixed(1)} ms
+                </span>
+              </div>
+              <CheckList checks={report.checks} />
+              <p>
+                {run.blocked
+                  ? "Fix the missing parent orders before exporting."
+                  : report.passed
+                    ? "The bundle contains the selected built-in SQL, regression check, report and affected orders. Download custom SQL separately in the editor."
+                    : "Export unlocks when all checks pass. Missing payments stay null."}
+              </p>
+            </section>
+          </>
+        )}
+      </main>
     </CurrencyContext.Provider>
   );
 }

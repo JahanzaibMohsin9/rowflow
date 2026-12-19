@@ -193,11 +193,22 @@ def check_custom_sql(run: Run, sql: str) -> dict[str, Any]:
         )
 
     by_id: dict[str | None, tuple] = {}
-    duplicates: list[str] = []
+    # Retain every contribution for split results. Compare their SQL-style
+    # sum (including all-NULL groups) without excusing duplicate order rows.
+    split: dict[str | None, list[tuple]] = {}
     for row in rows:
-        if row[0] in by_id:
-            duplicates.append(str(row[0]))
-        by_id[row[0]] = row
+        oid = row[0]
+        if oid in by_id:
+            split.setdefault(oid, [by_id[oid]]).append(row)
+        else:
+            by_id[oid] = row
+    duplicates = sorted(str(oid) for oid in split)
+    for oid, parts in split.items():
+        amounts = [r[1] for r in parts if r[1] is not None]
+        # An optional count is ambiguous when the rows disagree.
+        counts = [parts[0][i] if all(r[i] == parts[0][i] for r in parts) else None
+                  for i in (2, 3)]
+        by_id[oid] = (oid, sum(amounts) if amounts else None, *counts)
 
     checks: list[Check] = []
     extra = sorted(str(k) for k in set(by_id) - set(ref.orders))
@@ -209,7 +220,7 @@ def check_custom_sql(run: Run, sql: str) -> dict[str, Any]:
         _check(
             "one_row_per_order",
             "One result row per order",
-            sorted(set(duplicates)),
+            duplicates,
         )
     )
     reasons: dict[str, str] = {}
@@ -217,7 +228,7 @@ def check_custom_sql(run: Run, sql: str) -> dict[str, Any]:
         reasons[oid] = "order missing from the result"
     for oid in extra:
         reasons.setdefault(oid, "row for an order that is not in the orders table")
-    for oid in set(duplicates):
+    for oid in duplicates:
         reasons.setdefault(oid, "duplicate result rows for one order")
 
     amount_bad: list[str] = []
@@ -291,6 +302,15 @@ def check_custom_sql(run: Run, sql: str) -> dict[str, Any]:
         mismatches.append(
             {
                 "order_id": oid,
+                "order_key": run.order_key(oid) if f else None,
+                "result_rows": len(split[oid]) if oid in split else int(row is not None),
+                "contributions": [
+                    cents_json(value)
+                    for value in sorted(
+                        (part[1] for part in split.get(oid, [])),
+                        key=lambda v: (v is None, v or 0),
+                    )[:4]
+                ],
                 "source_cents": cents_json(source),
                 "reported_cents": cents_json(got),
                 "difference_cents": (
@@ -318,7 +338,7 @@ def check_custom_sql(run: Run, sql: str) -> dict[str, Any]:
     }
 
 
-# Four realistic analyst mistakes, written against the run's loaded tables:
+# Realistic analyst mistakes, written against the run's loaded tables:
 # orders(order_id), items(order_id, item_id), payments(order_id, payment_id, cents).
 _GROUPED = """WITH pay AS (
   SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count
@@ -378,5 +398,14 @@ FROM orders o
 LEFT JOIN line_items i ON i.order_id = o.order_id
 LEFT JOIN payments p ON p.order_id = o.order_id
 GROUP BY o.order_id""",
+    },
+    {
+        "key": "group_by_payment_id",
+        "label": "GROUP BY adds payment_id (one row per payment)",
+        "why": "Grouping by payment ID splits one order into multiple rows. The total still balances.",
+        "sql": """SELECT o.order_id, SUM(p.cents) AS paid_cents
+FROM orders o
+LEFT JOIN payments p ON p.order_id = o.order_id
+GROUP BY o.order_id, p.payment_id""",
     },
 ]

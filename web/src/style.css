@@ -1861,12 +1861,12 @@ pre {
   outline: 2px solid var(--violet);
   outline-offset: 2px;
 }
-.custom-sql > .actions {
+.custom-sql .actions {
   margin-top: 12px;
   justify-content: flex-end;
   gap: 12px;
 }
-.custom-sql > .actions small {
+.custom-sql .actions small {
   color: var(--muted);
   font-size: 12px;
 }
@@ -2000,9 +2000,11 @@ button.sql-miss small {
 
 /* Counterexample-guided repair (opt-in) */
 .repair {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin: 12px 0 16px;
+  padding: 14px 16px;
+  background: linear-gradient(125deg, #f0edff, #f7f8ff);
+  border: 1px solid #ded9fd;
+  border-radius: 12px;
 }
 .repair-consent {
   display: flex;
@@ -2021,12 +2023,7 @@ button.sql-miss small {
   margin-top: 2px;
   color: var(--violet);
 }
-.repair > .actions {
-  margin-top: 10px;
-}
-.repair > .error-box {
-  margin-top: 10px;
-}
+
 .repair-receipt {
   margin-top: 12px;
   padding: 13px 15px;
@@ -2129,7 +2126,8 @@ button.sql-miss small {
   flex-wrap: wrap;
 }
 .custom-sql .final-sql {
-  flex: 1 1 320px;
+  display: block;
+  margin-top: 8px;
   min-width: 0;
   font: 500 12px/1.55 var(--mono);
   background: #12162d;
@@ -2148,5 +2146,214 @@ button.sql-miss small {
   }
   .repair-head small {
     margin-left: 0;
+  }
+}
+
+/* Keep verification, repair and the exact SQL together. */
+.editor-top,
+.trace-context,
+.sql-download,
+.repair-cta,
+.repair-cta h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.trace-context,
+.sql-download,
+.editor-top {
+  justify-content: space-between;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.trace-context,
+.sql-result {
+  scroll-margin-top: 16px;
+}
+.editor-top .why {
+  margin: 0;
+  flex: 1 1 250px;
+}
+.repair-cta > div {
+  flex: 1 1 255px;
+}
+.repair-cta h3 {
+  font-size: 15px;
+  letter-spacing: -0.2px;
+  color: #3c2ea0;
+}
+.repair-cta p,
+.sql-download span {
+  font-size: 12px;
+  color: #535b73;
+  line-height: 1.6;
+}
+.repair-cta p {
+  margin-top: 4px;
+}
+.repair-consent {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #535b73;
+}
+.repair-consent input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 2px 0;
+}
+.repair-receipt {
+  margin-bottom: 14px;
+}
+.repair-head small,
+.sql-miss > span,
+.apply-row details {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.apply-row details {
+  flex: 1 1 240px;
+}
+.apply-row summary {
+  min-height: 35px;
+  justify-content: flex-start;
+  color: var(--violet);
+}
+.sql-download {
+  background: #edfaf5;
+  padding: 12px 14px;
+  border: 1px solid #bce7d7;
+  border-radius: 10px;
+}
+.sql-download a {
+  background: #08735a;
+}
+.sql-download span {
+  flex: 1 1 260px;
+}
+.change-count {
+  font: 600 12px var(--mono);
+  background: #edf7f2;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.sql-mismatches h3 button {
+  margin-left: auto;
+  color: var(--violet);
+  font-size: 12px;
+}
+.sql-mismatches h3 {
+  flex-wrap: wrap;
+}
+.run-tools button[aria-expanded="true"] {
+  background: #efedff;
+  color: var(--violet);
+  border-color: #c7bfff;
+}
+@media (max-width: 840px) {
+  .top .local {
+    display: none;
+  }
+  .repair-cta > div {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 700px) {
+  .top .import-link,
+  .top .try-benchmark {
+    padding-inline: 8px;
+    font-size: 11px;
+    min-height: 34px;
+    gap: 4px;
+  }
+  .top .import-link svg,
+  .top .try-benchmark svg {
+    display: none;
+  }
+  .top > div {
+    gap: 6px;
+  }
+  .top .brand {
+    font-size: 17px;
+    gap: 4px;
+  }
+  .top .brand svg {
+    width: 25px;
+  }
+  .presets {
+    gap: 5px;
+  }
+  .presets button {
+    font-size: 11px;
+    padding: 6px 8px;
+  }
+  .repair {
+    padding: 12px;
+  }
+  .repair-cta button,
+  .apply-row button,
+  .sql-download a {
+    width: 100%;
+    white-space: normal;
+    font-size: 12px;
+  }
+  .repair-consent svg {
+    display: none;
+  }
+  .repair-consent {
+    font-size: 11px;
+  }
+  .trace-context h2 {
+    font-size: 14px;
+  }
+  .run-tools a.primary {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 360px) {
+  .top > div:has(.try-benchmark) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    height: auto;
+    padding: 8px 0;
+    row-gap: 5px;
+  }
+  .top:has(.try-benchmark) .help {
+    justify-self: end;
+  }
+  .top .try-benchmark {
+    grid-column: 1;
+  }
+}
+
+.intro .custom-sql {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+.intro .trace-context {
+  font-size: 18px;
+  margin: 0;
+  scroll-margin-top: 16px;
+}
+.intro:has(.custom-sql) {
+  row-gap: 14px;
+}
+.intro:has(.custom-sql) > .secondary svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 700px) {
+  .intro:has(.custom-sql) > .secondary {
+    font-size: 11px;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--violet);
+  }
+  .intro:has(.custom-sql) {
+    row-gap: 9px;
   }
 }

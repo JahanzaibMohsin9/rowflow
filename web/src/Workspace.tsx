@@ -28,6 +28,8 @@ export const options = [
 
 export function Overview({
   sample,
+  benchmark,
+  children,
   counts,
   strategy,
   onPlan,
@@ -35,6 +37,8 @@ export function Overview({
   disabled,
 }: {
   sample?: boolean;
+  benchmark?: boolean;
+  children?: ReactNode;
   counts: { orders: number; items: number; payments: number };
   strategy: StrategyKey;
   onPlan: (k: StrategyKey) => void;
@@ -54,7 +58,11 @@ export function Overview({
           )}
         </div>
         <p className="meta">
-          {sample ? "Synthetic dataset" : "Imported CSVs"}
+          {sample
+            ? "Synthetic dataset"
+            : benchmark
+              ? "Synthetic USD benchmark"
+              : "Imported CSVs"}
           <i />
           {fmtInt(counts.orders)} orders
           <i />
@@ -63,6 +71,17 @@ export function Overview({
           {fmtInt(counts.payments)} payments
         </p>
       </div>
+      {children && (
+        <>
+          <a className="secondary" href="#strategies">
+            Explore built-in strategies <ArrowRight size={15} />
+          </a>
+          {children}
+          <h2 className="trace-context" id="strategies">
+            Built-in strategies
+          </h2>
+        </>
+      )}
       <div className="strategy-wrap">
         <div className="plans" role="group" aria-label="SQL strategy">
           {options.map(({ key, title, icon: Icon }) => (
@@ -131,7 +150,7 @@ export function Totals({
         </span>
         <strong>{fmt(reported)}</strong>
       </div>
-      <div className={blocked ? "" : passed ? "good" : "bad"}>
+      <div className={blocked ? "" : passed ? "good" : delta === 0n ? "" : "bad"}>
         <span>
           {passed && !blocked ? <CircleCheck /> : <GitPullRequest />}
           {blocked ? "Difference" : passed ? "Reconciled on this input" : "Difference"}
@@ -145,7 +164,7 @@ export function Totals({
           )}
         </strong>
       </div>
-      <div>
+      <div className={wrong ? "bad" : ""}>
         <span>{wrong ? <AlertTriangle /> : <CircleCheck />}Mismatched orders</span>
         <strong>
           {fmtInt(wrong)} <small>/ {fmtInt(count)}</small>

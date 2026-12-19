@@ -191,7 +191,8 @@ def test_replay_benchmark_end_to_end(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "source   $504,704.59" in out and "PASS (0 failures)" in out
     assert replay.main([str(bundle), str(folder), "--break-one"]) == 1
-    assert "0000001" in capsys.readouterr().out
+    broken = capsys.readouterr().out
+    assert "0000001" in broken and "reported $504,704.60" in broken
 
 
 def test_replay_input_errors_exit_2(basic_export, tmp_path, capsys):

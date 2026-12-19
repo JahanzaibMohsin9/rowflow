@@ -2,7 +2,9 @@
 
 **Judging?** Start with [JUDGE.md](JUDGE.md) — the 2-minute walkthrough and measured figures.
 
-RowFlow shows how joining order items to payments can silently change a report, traces the difference to individual orders, compares SQL repairs, and exports a corrected query with checks that catch the same mistake tomorrow.
+**The report balances to the cent. Would you publish it?** In the supplied example, payments total $504,704.59 and so does the report. But 436 orders appear more than once.
+
+RowFlow helps finance analysts check order-level payment reports before publishing. It computes an independent total for each order, traces errors to the underlying rows, verifies proposed SQL fixes and exports a repeatable regression check. Select **Try 2,000 orders** to run the example immediately.
 
 It runs entirely on your machine: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required and the deterministic path makes no model calls.
 
@@ -49,7 +51,8 @@ FastAPI serves the built frontend and the API from one process (`/api/*` takes p
 | Rows per table | 250,000 | 20,000 |
 | Expanded naive-join rows | 2,000,000 | 200,000 |
 | Concurrent runs · idle expiry | 8 · 30 min | 24 · 10 min |
-| Optional model advisor | consent-gated | off (no paid calls possible) |
+| Optional model advisor | consent-gated | off |
+| SQL repair | opt-in with a server key | recorded replay, plus opt-in live calls if a server key is configured |
 
 Oversized uploads are refused from their `Content-Length` before the body is parsed. The sample, the 2,000-order benchmark, the custom SQL tester and export all work in public-demo mode, and the UI states that uploads are processed in server memory and never stored. Use `-e ROWFLOW_PUBLIC_DEMO=0` for local-size limits. The container honours `PORT`. Runs live in process memory, so deploy it as **one instance with one worker** on a host that keeps the process running between requests; `GET /api/config` reports the active mode and limits.
 
@@ -67,7 +70,9 @@ The sample uses five invented orders. It is not a business export.
 
 ## Try the 2,000-order USD benchmark
 
-Choose **Import CSVs**, then **Try 2,000-order USD dataset**. RowFlow generates a deterministic, fully original e-commerce dataset (fixed seed, standard library only, no third-party licence) and analyzes it in about 0.2 s. It contains every shape that breaks a naive join: multi-item fan-out up to 8 lines, equal split payments, gift-card + card splits, orders with no item rows, unpaid orders (NULL, never $0), negative refund records, zero-padded order IDs and extra, reordered columns. The same data is available from `POST /api/runs/demo-benchmark`.
+Select **Try 2,000 orders** on the home screen. The **Split payments** check runs automatically. Use **Replay recorded repair** to load an earlier Nexus answer and execute it against the active dataset for free. The mismatch count falls from 436 to zero while the total stays unchanged. **View or edit SQL** exposes the exact query. **Explore built-in strategies** jumps to the trace and bundle export.
+
+To start with the original join instead, choose **Import CSVs**, then **Try 2,000-order USD dataset**. RowFlow generates a deterministic, fully original e-commerce dataset (fixed seed, standard library only, no third-party licence) and analyzes it in about 0.2 s. It contains every shape that breaks a naive join: multi-item fan-out up to 8 lines, equal split payments, gift-card + card splits, orders with no item rows, unpaid orders (NULL, never $0), negative refund records, zero-padded order IDs and extra, reordered columns. The same data is available from `POST /api/runs/demo-benchmark`.
 
 | Benchmark (seed 20261219) | Value |
 |---|---:|
@@ -80,12 +85,15 @@ Choose **Import CSVs**, then **Try 2,000-order USD dataset**. RowFlow generates 
 
 ## Test your own SQL
 
-After any import (or the benchmark), choose **Test custom SQL**. Pick one of four realistic broken queries or paste your own read-only `SELECT` over `orders(order_id)`, `items(order_id, item_id)` and `payments(order_id, payment_id, cents)`, returning `order_id` and `paid_cents` (integer cents) and optionally `item_count` and `payment_count`. **Run check** verifies it per order against the same independent Python totals as the built-in plans and lists the orders it gets wrong, largest drift first, beside the verified **Group by order** total. Click an order to find it in the ledger. It is deterministic and local: no model call, nothing exported.
+After any import, choose **Test custom SQL**. Pick one of five broken queries or enter your own read-only `SELECT` over `orders(order_id)`, `items(order_id, item_id)` and `payments(order_id, payment_id, cents)`. Return `order_id` and `paid_cents` (integer cents), optionally `item_count` and `payment_count`. **Run check** uses the same independent totals as the built-in plans. It makes no model request. Select a mismatch to pin its exact source order in the built-in trace.
+
+For duplicate IDs the checker sums the returned amounts, preserves an all-NULL group as NULL and still fails the one-row requirement. The list shows three examples initially, up to 50 on expansion, with up to four contributions per duplicate. An order missing from the source has no trace.
 
 Results on the 2,000-order USD benchmark:
 
 | Broken query | Orders wrong | Grand-total drift | Failing checks |
 |---|---:|---:|---|
+| **Split payments** · group by order and payment ID | 436 | $0.00 | one row per order (2,515 rows for 2,000 orders) |
 | `INNER JOIN` to items | 89 | −$4,725.00 | order set, grand total |
 | `COALESCE(SUM, 0)` | 47 | **$0.00** | amount per order only — the total looks right |
 | `SUM(DISTINCT)` | 230 | −$28,161.27 | amount per order, grand total |
@@ -95,19 +103,19 @@ Sandbox: the query must be a single `SELECT`/`WITH` statement (DuckDB's own pars
 
 ## Repair with Fireworks Nexus Auto (counterexample-guided)
 
-After **Test custom SQL** finds a query wrong, tick the consent box and choose **Repair with Fireworks Nexus**. RowFlow then asks Fireworks Nexus Auto (`model: "auto"`, 12 s timeout per round, bounded reply) for a corrected query and runs it through the same sandbox and independent oracle. If it still fails, the new failing checks and up to three **anonymized counterexample shapes** (item and payment counts, amounts rounded to whole currency units, expected-vs-got pattern and ratio) are fed into the next round, for at most three rounds. The loop stops the moment a candidate passes; the UI shows a per-round receipt (served model, latency, mismatches per round, failing checks) and **Apply verified SQL**.
+After **Test custom SQL** finds a query wrong, tick the consent box and choose **Repair with Fireworks Nexus**. RowFlow then asks Fireworks Nexus Auto (`model: "auto"`, 12 s timeout per round, bounded reply) for a corrected query and runs it through the same sandbox and independent oracle. If it still fails, the new failing checks and up to three **failure examples without identifiers** (item and payment counts, amounts rounded to whole currency units, expected-vs-got pattern and ratio) are fed into the next round, for at most three rounds. The loop stops the moment a candidate passes; the UI shows a per-round receipt (served model, latency, mismatches per round, failing checks) and **Apply verified SQL and recheck**.
 
-- **Privacy:** the request contains only the fixed table schema, your SQL, failing check names/counts and those anonymized shapes — never order IDs, payment IDs, raw rows, file names or source column names. Pinned by tests.
+- **Privacy.** A live request sends the full SQL verbatim, including literals and comments. Remove sensitive text first. The request also includes the fixed schema, check names and counts, and up to three structural examples with counts, rounded amounts, patterns and ratios. These structured examples exclude identifiers. Retries include the prior proposals and feedback.
 - **Trust:** the model only proposes SQL; `custom_sql.check_custom_sql()` (sandbox + independent Python totals) is the sole judge. Unsafe candidates are refused by the sandbox and the refusal is fed back.
 - **Cost and failure:** opt-in per request, at most 4 repair requests per run (quota reserved atomically before any call), each up to 3 model calls. Without a key, on rate limit, timeout or malformed output the loop stops with an honest status and the deterministic tester still works. In public-demo mode repair is rate-limited per IP (3 requests per 10 minutes).
-- **Recorded replay:** `web/src/recordedRepair.json` holds receipts measured once on the 2,000-order USD benchmark for the four presets; the UI labels them as a recorded replay (not a live call) when live repair is unavailable or rate-limited.
+- **Recorded replay.** Five preset receipts from the live evaluation ship in `web/src/recordedRepair.json`. Replay is available directly after a failed preset check and as a fallback after a live error. It never contacts a model. The historical receipt describes the benchmark only. Both replay and **Apply verified SQL and recheck** run a fresh check on the current data. A passing result unlocks **Download Nexus SQL** for the exact statement.
 
-Measure the repair loop yourself (writes `docs/repair-eval.json`; 10 broken queries, round-1 single-shot vs up-to-3-round guided, served models, median latency; `--dry-run` validates the queries without any model call):
+To repeat the ten-case evaluation without replacing the published results, use the following commands. Only the second command calls a model and may incur charges.
 
 ```sh
 cd api
 uv run --locked python -m rowflow.eval_repair --dry-run
-uv run --locked python -m rowflow.eval_repair --call-budget 20   # live; needs FIREWORKS_API_KEY
+uv run --locked python -m rowflow.eval_repair --call-budget 20 --out ../demo/live.json --recorded ../demo/presets.json
 ```
 
 **Measured once live** (2026-12-19T19:22:43Z, 10 model calls of a 20-call budget, `docs/repair-eval.json`):
@@ -121,7 +129,27 @@ uv run --locked python -m rowflow.eval_repair --call-budget 20   # live; needs F
 | Median round latency | 1,571.5 ms |
 | Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
 
-Every first-round candidate already passed the independent oracle on this benchmark, so no query needed a second round; round-1 and guided pass rates are therefore equal here. The counterexample feedback and round-2 recovery path are covered by mocked tests, not exercised in this live run. The four preset receipts from the same run ship as `web/src/recordedRepair.json` (labelled recorded replay in the UI).
+Every first-round candidate already passed the independent oracle on this benchmark, so no query needed a second round; round-1 and guided pass rates are therefore equal here. The counterexample feedback and round-2 recovery path are covered by mocked tests, not exercised in this live run. The five preset receipts from the same run ship as `web/src/recordedRepair.json` (labelled recorded replay in the UI).
+
+### How much does order-level verification catch?
+
+On ten deliberately broken reports the grand total alone caught **6/10**. RowFlow caught **10/10**. The four balanced reports split a single order into multiple rows, removed unpaid orders, filled missing payments with zero, or swapped the two counts. These are designed examples, so this comparison does not estimate real-world error rates.
+
+The ten saved SQL answers passed 50/50 rechecks on five other seeds from the same generator and 10/10 on the separate 99,441-order Olist sample. All cases share the same reporting contract. The 60 additional checks reused saved answers and made zero model calls.
+
+Run from `api/` with no provider key. The optional CSV directory must contain `orders.csv`, `items.csv` and `payments.csv` in the supported schema.
+
+```sh
+uv run --locked python -m rowflow.eval_replay
+uv run --locked python -m rowflow.eval_replay --json
+uv run --locked python -m rowflow.eval_replay --csv-dir ../data/olist_extracted
+```
+
+### Six additional stress cases
+
+[Separate live results](docs/repair-stress.json) on 19 December 2026 captured **three verified answers and three timeouts** in six calls on synthetic data. All six input queries failed the independent check. The shifted payment assignment alone misplaced 1,952 order totals with zero net drift. Nexus repaired that case, the combined refund and deduplication error, and the mismatched sequence join. The window, rounding and refund-sign cases timed out at 12 seconds. A timeout ends that repair. Neither live suite demonstrated improvement from a second round. Results vary with routing and latency.
+
+From `api/`, run `uv run --locked python -m rowflow.eval_repair --stress --dry-run` to verify the faults offline. For a separate paid measurement, use `uv run --locked python -m rowflow.eval_repair --stress --call-budget 6 --out ../demo/stress.json`. The budget includes retry rounds. Stress mode leaves the recorded UI presets unchanged.
 
 ## Use your own CSVs
 
@@ -171,7 +199,7 @@ Strategies compared:
 
 ## Export
 
-**Export verified bundle** unlocks only when the selected strategy passes every check on the current input. The bundle is a zip with fixed names:
+**Export Group by order bundle** packages the verified built-in grouping strategy. Each export is named for its selected strategy and unlocks only when every check passes on this input. For the exact SQL from the custom editor, use **Download checked SQL** or **Download Nexus SQL** after verification. The bundle is a zip with fixed names:
 
 - `repaired.sql` — input table schema, a runnable load example using the column names detected in this import (every column read as text with `all_varchar = true` and only the mapped columns projected by name, so extra or reordered columns are fine and leading zeros survive; amounts converted exactly via `DECIMAL(18, 2)` to integer cents), the exact executed strategy query as a view named `reported`, and replay notes;
 - `assert_conservation.sql` — returns **zero rows** only when the `reported` view is correct: exactly one row per source order, each order's total equal to the sum of its raw payment records (missing payments stay NULL, never zero), and matching payment counts. The expectation is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report — including a dropped order with no payments — fails and names the order and the reason. An empty report or empty input also fails instead of passing vacuously;
@@ -245,7 +273,7 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | `GET /api/config` | Deployment mode and upload limits (no secrets) |
 | `POST /api/runs/preview` | Header-only column-mapping check before analysis; returns each file's `headers`. With `partial=true`, unresolved fields are `null` and listed in `issues` instead of failing |
 | `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency` = `BRL`\|`USD`\|`EUR`\|`GBP`) → 201 run summary and baseline |
-| `GET /api/sql-presets` | The four broken example queries for the custom SQL tester |
+| `GET /api/sql-presets` | The five broken example queries for the custom SQL tester |
 | `POST /api/runs/{id}/repair-sql` | Consent-gated counterexample-guided repair (`{"sql": "...", "consent": true}`) → per-round receipts and, only if the oracle passes it, `final_sql` |
 | `POST /api/runs/{id}/check-sql` | Verify a read-only `SELECT` (`{"sql": "..."}`) per order against the reference; 422 with a reason when refused |
 | `POST /api/runs/demo-benchmark` | Create a run from the bundled deterministic 2,000-order USD benchmark |
@@ -278,6 +306,6 @@ npm run build
 
 ## Attribution
 
-- Earlier on 19 December 2026 (during the build week), OpenAI Codex assisted with research, planning, an independent SQLite feasibility check and the initial scaffold. The implementation, tests, UI, export and evaluation were then developed in Claude Code sessions routed through Fireworks Nexus Auto. All verification, comparison and export logic is deterministic and runs locally; the model suggestion path is optional, off by default, and never approves a result.
+- During build week, Claude Code routed through Fireworks Nexus Auto contributed to ingestion, the reference calculation, SQL execution, verification, exports, tests, evaluation and the repair loop. OpenAI Codex assisted with research, planning, SQLite feasibility checks, scaffolding, the payment trace and workspace redesign, the benchmark and replay workflow, diagnostics, stress evaluation, testing and documentation. Nexus Auto also proposed the SQL in the live repair receipts. The independent checker determines every verdict.
 - Fixtures under `api/fixtures/` are original, invented data.
 - The [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) is referenced for the measured figures above and is not redistributed here.

@@ -54,6 +54,7 @@ export interface SourceSummary {
 }
 
 export interface RunCreated {
+  benchmark?: boolean;
   run_id: string;
   metric: string;
   currency: string;
@@ -195,6 +196,9 @@ export interface SqlPreset {
 }
 
 export interface CustomSqlMismatch {
+  order_key?: string | null;
+  result_rows?: number;
+  contributions?: (Cents | null)[];
   order_id: string;
   source_cents: Cents | null;
   reported_cents: Cents | null;

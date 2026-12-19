@@ -221,7 +221,9 @@ def create_benchmark_run() -> RunCreated:
         "items": data.items_csv,
         "payments": data.payments_csv,
     }
-    return _start_run(uploaded, "payments_per_order", benchmark.CURRENCY, None)
+    response = _start_run(uploaded, "payments_per_order", benchmark.CURRENCY, None)
+    response.benchmark = True
+    return response
 
 
 def _start_run(
@@ -350,7 +352,7 @@ async def repair_sql_route(
         )
     if not body.consent:
         raise InvalidInput(
-            "consent is required to send the SQL and anonymized failure shapes to Fireworks",
+            "consent is required to send the full SQL and failure examples to Fireworks",
             field="consent",
         )
     custom_sql.validate_sql(body.sql)  # refuse unsafe SQL before any quota or call

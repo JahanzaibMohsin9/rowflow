@@ -71,7 +71,6 @@ def replay(
             for table in ("orders", "items", "payments")
         }
         source = db.execute("SELECT SUM(cents) FROM payments").fetchone()[0]
-        reported = db.execute("SELECT SUM(paid_cents) FROM reported").fetchone()[0]
         broken = None
         if break_one:
             target = db.execute(
@@ -89,6 +88,7 @@ def replay(
                 " AS paid_cents) FROM frozen_report"
             )
             broken = {"order_id": target[0], "was_cents": int(target[1])}
+        reported = db.execute("SELECT SUM(paid_cents) FROM reported").fetchone()[0]
         failures = [(row[0], row[1]) for row in db.execute(assertion).fetchall()]
     except duckdb.Error as exc:
         raise ValueError(f"DuckDB: {str(exc).splitlines()[0]}") from None

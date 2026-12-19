@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleHelp, Upload, X, Loader2 } from "lucide-react";
-import { fetchConfig, fetchSample, deleteRun } from "./api";
+import { CircleHelp, Upload, X, Loader2, FlaskConical } from "lucide-react";
+import { fetchConfig, fetchSample, deleteRun, createBenchmarkRun } from "./api";
 import SampleView, { type Sample } from "./SampleView";
 import ImportView from "./ImportView";
 import RunView from "./RunView";
@@ -13,6 +13,9 @@ export default function App() {
   const [run, setRun] = useState<RunCreated | null>(null);
   const [config, setConfig] = useState<AppConfig>(LOCAL_CONFIG);
   const guide = useRef<HTMLDialogElement>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState(false);
+  const [quickDemo, setQuickDemo] = useState(false);
 
   useEffect(() => {
     fetchSample<Sample>()
@@ -25,12 +28,27 @@ export default function App() {
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [importing]);
+  }, [importing, run]);
+  async function tryBenchmark() {
+    setStarting(true);
+    setStartError(false);
+    try {
+      const generated = await createBenchmarkRun();
+      setQuickDemo(true);
+      setRun(generated);
+    } catch {
+      setStartError(true);
+    } finally {
+      setStarting(false);
+    }
+  }
   function openImport() {
+    setStartError(false);
     setImporting(true);
   }
   function replaceRun(next: RunCreated | null) {
     if (run) void deleteRun(run.run_id).catch(() => undefined);
+    setQuickDemo(false);
     setRun(next);
     setImporting(false);
   }
@@ -69,14 +87,35 @@ export default function App() {
             <CircleHelp size={17} />
             <span>Quick guide</span>
           </button>
+          {!importing && !run && (
+            <button
+              className="primary try-benchmark"
+              disabled={starting}
+              onClick={tryBenchmark}
+            >
+              {starting ? <Loader2 className="spin" size={16} /> : <FlaskConical size={16} />}
+              {starting ? "Generating…" : "Try 2,000 orders"}
+            </button>
+          )}
           {!importing && (
-            <button className="primary" onClick={openImport}>
+            <button
+              className={run ? "primary" : "secondary import-link"}
+              disabled={starting}
+              onClick={openImport}
+            >
               <Upload size={16} />
               {run ? "New import" : "Import CSVs"}
             </button>
           )}
         </div>
       </header>
+      {startError && (
+        <div className="limit">
+          <p role="alert" className="error-box">
+            Could not start the benchmark. Check the API and try again.
+          </p>
+        </div>
+      )}
       <dialog
         ref={guide}
         aria-labelledby="guide-title"
@@ -110,6 +149,11 @@ export default function App() {
               values. Group by order adds payments before joining items.
             </li>
             <li>
+              <b>Test a report.</b> Try 2,000 orders to check a query that balances but splits
+              payments across rows. Replay a saved repair or request a live one, then recheck it
+              on these orders.
+            </li>
+            <li>
               <b>Inspect the evidence.</b> Check missing rows and SQL. After importing, export a
               verified query and regression checks when all checks pass.
             </li>
@@ -118,6 +162,11 @@ export default function App() {
             {config.public_demo
               ? "Public demo: uploads are processed in server memory, never stored, and expire after a few idle minutes. The model advisor is off."
               : "Files stay local. Optional Nexus advice requires consent and sends only aggregate counts."}
+          </p>
+          <p>
+            Live Nexus repair sends the full SQL, including comments and literals, plus the
+            schema and failure details. Remove sensitive text first. Recorded replay uses no
+            model calls.
           </p>
         </article>
       </dialog>
@@ -136,6 +185,7 @@ export default function App() {
             run={run}
             onReset={openImport}
             advisorEnabled={config.advisor_enabled}
+            quickDemo={quickDemo}
           />
         ) : failed ? (
           <main role="alert" className="limit">

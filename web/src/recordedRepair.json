@@ -98,6 +98,28 @@
         "total_elapsed_ms": 1511,
         "model": "deepseek-v4p1-flash-1214-ultrafast"
       }
+    },
+    "group_by_payment_id": {
+      "initial_mismatch_count": 436,
+      "repair": {
+        "status": "verified",
+        "note": "Recorded replay from the measured repair benchmark",
+        "final_sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "deepseek-v4p1-flash-1214-ultrafast",
+            "elapsed_ms": 1632,
+            "passed": true,
+            "mismatch_count": 0,
+            "failed_checks": [],
+            "sql": "WITH item_agg AS (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id), payment_agg AS (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN item_agg i ON i.order_id = o.order_id LEFT JOIN payment_agg p ON p.order_id = o.order_id",
+            "error": null
+          }
+        ],
+        "total_elapsed_ms": 1632,
+        "model": "deepseek-v4p1-flash-1214-ultrafast"
+      }
     }
   }
 }

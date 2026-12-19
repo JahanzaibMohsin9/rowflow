@@ -2,7 +2,7 @@
 
 **Track:** Indie · **Model category:** Open + closed (Nexus Auto)
 
-RowFlow finds the reporting bug that hides in almost every order-level revenue query: joining order items to payments repeats each payment once per item. It traces the drift to individual orders, compares SQL repairs, checks *your own* SQL, and exports a verified query plus a conservation assertion you can replay in CI. Everything is deterministic and local; no API key is needed.
+A finance analyst needs one payment total per order before publishing a report. The example balances to the cent, yet 436 orders appear more than once. RowFlow verifies SQL against raw payment records and produces a regression check. You can reproduce the walkthrough without a key.
 
 ## Start it
 
@@ -20,13 +20,14 @@ docker run --rm -p 8000:8000 rowflow
 
 | Time | Do this | You should see |
 |---|---|---|
-| 0:00 | The synthetic sample opens on order **RF-1042** (2 items, two R$239.39 payments). Click **Original join**, **Distinct amounts**, **Group by order**. | R$957.56 → R$239.39 → R$478.78. The trace shows each payment copied per item, then the equal payment dropped, then each counted once. |
-| 0:20 | **Import CSVs → Try 2,000-order USD dataset** (generated, original, fixed seed). | Original join **+$1,154,429.19**, **954 / 2,000** orders wrong. The worst order: one $1,496.75 payment reported as $11,974.00 across 8 items. |
-| 0:40 | Click **Distinct amounts** — the usual "fix". | **−$28,161.27**, 230 orders wrong: `SUM(DISTINCT)` silently drops separate payments of the same amount. **Trace equal payments** shows the skipped one. |
-| 0:55 | Click **Group by order**. | **$0.00**, every per-order check passes; **Export verified bundle** unlocks. |
-| 1:05 | **Test custom SQL** → **COALESCE(SUM, 0)** → **Run check**. Edit the SQL or paste your own. | Grand-total drift **$0.00**, yet **47 orders wrong**: unpaid orders reported as $0 instead of NULL. Each wrong order is listed with its exact drift; click one to find it in the ledger. |
-| 1:20 | Tick the consent box → **Repair with Fireworks Nexus**. | Counterexample-guided repair: each round's candidate is judged by the local oracle; the receipt shows mismatches per round, served model and latency, and **Apply verified SQL** loads a passing query. Without a key or when rate-limited, a clearly labelled recorded replay is shown instead. |
-| 1:30 | Terminal, from `api/`: the CLI block below. | `check` exits 0 and writes the bundle; `replay` prints `PASS (0 failures)`; `replay --break-one` exits 1 naming the order it changed; `check --query` exits 1 naming all 47 unpaid orders. |
+| 0:00 | Click **Try 2,000 orders** on the home screen. | The generated USD benchmark runs **Split payments**. Source and report both total **$504,704.59**, but 436 orders split into multiple rows. |
+| 0:15 | Click **View or edit SQL**. Inspect the extra payment ID in the grouping. Select a mismatch. | The output has 2,515 rows for 2,000 orders. The built-in trace pins that order and shows its payments. |
+| 0:35 | Click **Back to custom SQL** and **Replay recorded repair**. | A saved Nexus answer runs against this dataset. The mismatch count moves from 436 to zero. The historical receipt is labeled separately. **Download Nexus SQL** saves the exact checked candidate. |
+| 0:55 | Scroll to **Built-in strategies**. Compare Original join, Distinct amounts and Group by order. | Original join overstates by $1,154,429.19. DISTINCT understates by $28,161.27. Group by order passes. Its bundle contains the built-in query and checks. |
+| 1:15 | Try **COALESCE(SUM, 0)** and **Run check**. | Another balanced report hides 47 unpaid orders. Live repair is optional and requires consent and a server key. |
+| 1:30 | Run the first four `uv` commands below from `api/`. | The bundle passes, then replay with a one-cent change exits 1 and identifies order 0000001. |
+
+The following terminal example uses a POSIX shell. For the same visual trace on five invented orders, open a fresh tab. The first order shows R$957.56 → R$239.39 → R$478.78 as you change strategies.
 
 ```sh
 cd api
@@ -49,6 +50,7 @@ uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../d
 | Original join | +$1,154,429.19 · 954 orders wrong |
 | Distinct amounts | −$28,161.27 · 230 orders wrong |
 | Group by order | $0.00 · passes every check |
+| Split payments | 436 duplicate orders, zero grand-total drift |
 | Custom SQL: `INNER JOIN` / `COALESCE(SUM, 0)` / `SUM(DISTINCT)` / ungrouped CTE | 89 / 47 / 230 / 954 orders wrong |
 | Repair benchmark, 10 broken queries, live Nexus Auto: round-1 pass / guided pass | **10 / 10 · 10 / 10** · 10 calls · median round 1,571.5 ms (`docs/repair-eval.json`) |
 | Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
@@ -57,13 +59,15 @@ uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../d
 
 Every first repair candidate passed the local oracle, so the counterexample rounds were not needed in this run (the round-2 recovery path is covered by mocked tests). Figures are pinned in the test suite (`api/tests/test_currency_and_benchmark.py`, `test_custom_sql.py`, `test_cli.py`). Larger-scale figures on a real public dataset are in the README.
 
+From `api/`, run `uv run --locked python -m rowflow.eval_replay` to compare a total-only check (6/10 faults caught) with RowFlow (10/10) and recheck saved answers against five additional seeds (50/50 passes). These are seeded faults and repeated executions of the same ten fixes. A [separate live stress run](docs/repair-stress.json) used six calls, producing three verified repairs and three timeouts. Neither live evaluation needed a second round for a passing case.
+
 ## Why the verdicts can be trusted
 
 - Every strategy and every custom query is compared **order by order** with totals computed independently in Python from the raw CSV rows, before any join exists. A query that matches the grand total but moves money between orders still fails.
 - Missing payments stay **NULL**, never zero; IDs stay text, so leading zeros survive; money is integer cents end to end.
 - User SQL runs read-only: one `SELECT` only (checked by DuckDB's own parser), no file or network access, inside a transaction that is always rolled back, with a 5 s limit.
 - The export's assertion is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report cannot certify itself.
-- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. The repair loop sends only the fixed schema, your SQL and anonymized failure shapes (no IDs or rows); every candidate it returns must pass the same local oracle before it is offered as verified.
+- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. Live repair sends your entire SQL, including comments and literals, plus the schema and failure feedback. Remove sensitive text first. Every candidate is checked locally. Leave the server key unset for a replay-only deployment.
 
 ## Check the code
 

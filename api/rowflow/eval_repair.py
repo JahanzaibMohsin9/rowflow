@@ -15,9 +15,10 @@ attempt — so the comparison costs no extra requests.
 read-only SELECT that fails the oracle on the benchmark.
 
 Writes the reproducible results JSON (default docs/repair-eval.json) and,
-from the four built-in preset queries, the clearly labelled
+from the built-in preset queries, the clearly labelled
 `recorded_replay` receipts the UI can show when live repair is unavailable
-(default web/src/recordedRepair.json).
+(default web/src/recordedRepair.json). With --stress, evaluate six separate
+queries under an explicit call budget and leave the preset receipts untouched.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ ROUNDS = 3
 
 # Ten realistic broken analyst queries against orders / items / payments.
 QUERIES: list[dict[str, str]] = [
-    *[p for p in custom_sql.PRESETS],
+    *custom_sql.PRESETS,
     {
         "key": "inner_join_payments",
         "label": "INNER JOIN to payments drops unpaid orders",
@@ -43,14 +44,6 @@ QUERIES: list[dict[str, str]] = [
 FROM orders o
 JOIN payments p ON p.order_id = o.order_id
 GROUP BY o.order_id""",
-    },
-    {
-        "key": "group_by_payment_id",
-        "label": "GROUP BY adds payment_id (one row per payment)",
-        "sql": """SELECT o.order_id, SUM(p.cents) AS paid_cents
-FROM orders o
-LEFT JOIN payments p ON p.order_id = o.order_id
-GROUP BY o.order_id, p.payment_id""",
     },
     {
         "key": "wrong_join_key",
@@ -95,6 +88,71 @@ LEFT JOIN pay ON pay.order_id = o.order_id""",
 PRESET_KEYS = [p["key"] for p in custom_sql.PRESETS]
 
 
+# Additional inputs exercise interacting mistakes under the same reporting
+# contract. Keep the original ten-case cohort and recorded UI receipts intact.
+STRESS = [
+    {
+        "key": "shifted_payments",
+        "label": "Opposite row-number sorts assign full totals to the wrong orders",
+        "sql": """WITH totals AS (
+  SELECT order_id, SUM(cents) AS paid_cents FROM payments GROUP BY order_id
+), keyed AS (
+  SELECT order_id, ROW_NUMBER() OVER (ORDER BY order_id) AS pos FROM totals
+), amounts AS (
+  SELECT paid_cents, ROW_NUMBER() OVER (ORDER BY order_id DESC) AS pos FROM totals
+)
+SELECT o.order_id, a.paid_cents
+FROM orders o LEFT JOIN keyed k USING (order_id) LEFT JOIN amounts a USING (pos)""",
+    },
+    {
+        "key": "positive_distinct",
+        "label": "Deduplicating positive payments drops split tenders and refunds",
+        "sql": """SELECT o.order_id, SUM(DISTINCT p.cents) AS paid_cents,
+COUNT(DISTINCT p.payment_id) AS payment_count, COUNT(i.item_id) AS item_count
+FROM orders o LEFT JOIN items i USING (order_id)
+LEFT JOIN payments p ON o.order_id = p.order_id AND p.cents > 0
+GROUP BY o.order_id""",
+    },
+    {
+        "key": "first_tender",
+        "label": "A window keeps only the first payment after computing the count",
+        "sql": """WITH ranked AS (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY payment_id) AS pos,
+  COUNT(*) OVER (PARTITION BY order_id) AS payment_count FROM payments
+)
+SELECT o.order_id, COALESCE(r.cents, 0) AS paid_cents, r.payment_count
+FROM orders o LEFT JOIN ranked r ON o.order_id = r.order_id AND r.pos = 1""",
+    },
+    {
+        "key": "rounded_allocation",
+        "label": "An even split across items rounds each share before reassembly",
+        "sql": """WITH paid AS (SELECT order_id, SUM(cents) AS cents FROM payments GROUP BY order_id),
+lines AS (SELECT order_id, COUNT(*) AS n FROM items GROUP BY order_id)
+SELECT o.order_id, CAST(ROUND(p.cents / l.n) * l.n AS BIGINT) AS paid_cents
+FROM orders o LEFT JOIN paid p USING (order_id) LEFT JOIN lines l USING (order_id)""",
+    },
+    {
+        "key": "paired_sequences",
+        "label": "Matching payment sequence to line number loses unpaired payments",
+        "sql": """SELECT o.order_id, SUM(p.cents) AS paid_cents, COUNT(*) AS item_count,
+COUNT(p.payment_id) AS payment_count FROM orders o LEFT JOIN items i USING (order_id)
+LEFT JOIN payments p ON p.order_id = o.order_id AND p.payment_id = i.item_id
+GROUP BY o.order_id""",
+    },
+    {
+        "key": "refund_sign",
+        "label": "A signed negative refund is subtracted twice",
+        "sql": """WITH ledger AS (
+  SELECT order_id, SUM(CASE WHEN cents > 0 THEN cents ELSE 0 END) AS charges,
+  SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END) AS refunds
+  FROM payments GROUP BY order_id
+)
+SELECT o.order_id, charges - refunds AS paid_cents
+FROM orders o LEFT JOIN ledger USING (order_id)""",
+    },
+]
+
+
 def _benchmark_run():
     data = benchmark.generate()
     run = pipeline.build_run(
@@ -104,12 +162,12 @@ def _benchmark_run():
     return run, data
 
 
-def dry_run() -> int:
+def dry_run(queries=QUERIES) -> int:
     """No model calls: every query must be valid SQL that fails the oracle."""
     run, _ = _benchmark_run()
     ok = True
     try:
-        for q in QUERIES:
+        for q in queries:
             try:
                 result = custom_sql.check_custom_sql(run, q["sql"])
                 failed = result["passed"] is False
@@ -123,7 +181,7 @@ def dry_run() -> int:
                 ok = False
     finally:
         run.db.close()
-    print(f"{len(QUERIES)} queries; {'all valid and failing' if ok else 'PROBLEMS FOUND'}")
+    print(f"{len(queries)} queries; {'all valid and failing' if ok else 'PROBLEMS FOUND'}")
     return 0 if ok else 1
 
 
@@ -131,13 +189,14 @@ async def evaluate(
     rounds: int = ROUNDS,
     call_budget: int | None = None,
     client: Any = None,
+    queries=QUERIES,
 ) -> dict[str, Any]:
     run, _ = _benchmark_run()
     started = time.perf_counter()
     entries: list[dict[str, Any]] = []
     calls_used = 0
     try:
-        for q in QUERIES:
+        for q in queries:
             initial = custom_sql.check_custom_sql(run, q["sql"])
             remaining = None if call_budget is None else call_budget - calls_used
             if remaining is not None and remaining <= 0:
@@ -227,7 +286,7 @@ async def evaluate(
 
 
 def recorded_from_eval(results: dict[str, Any]) -> dict[str, Any]:
-    """Recorded replay receipts for the four built-in presets, taken from a
+    """Recorded replay receipts for the built-in presets, taken from a
     completed live evaluation on the 2,000-order USD benchmark."""
     presets: dict[str, Any] = {}
     for entry in results["queries"]:
@@ -266,7 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Measure round-1 vs counterexample-guided repair on the USD benchmark.",
     )
     parser.add_argument("--dry-run", action="store_true", help="no model calls; validate queries only")
-    parser.add_argument("--out", type=Path, default=Path("../docs/repair-eval.json"))
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--stress", action="store_true",
+                        help="run six additional synthetic cases without replacing preset receipts")
     parser.add_argument(
         "--recorded", type=Path, default=Path("../web/src/recordedRepair.json")
     )
@@ -275,26 +336,36 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.dry_run:
-        return dry_run()
+        return dry_run(STRESS if args.stress else QUERIES)
+    if args.stress and args.call_budget is None:
+        parser.error("--stress requires an explicit --call-budget")
+    if not 1 <= args.rounds <= ROUNDS or (args.call_budget is not None and args.call_budget < 1):
+        parser.error("use 1–3 rounds and a positive call budget")
+    if args.out is None:
+        args.out = Path("../docs/repair-stress.json" if args.stress else "../docs/repair-eval.json")
 
     if advisor.load_api_key() is None:
         print("error: FIREWORKS_API_KEY is not configured; nothing was called", file=sys.stderr)
         return 2
     import asyncio
 
-    results = asyncio.run(evaluate(rounds=args.rounds, call_budget=args.call_budget))
+    results = asyncio.run(evaluate(
+        rounds=args.rounds, call_budget=args.call_budget,
+        queries=STRESS if args.stress else QUERIES,
+    ))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-    recorded = recorded_from_eval(results)
-    args.recorded.parent.mkdir(parents=True, exist_ok=True)
-    args.recorded.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+    if not args.stress:
+        recorded = recorded_from_eval(results)
+        args.recorded.parent.mkdir(parents=True, exist_ok=True)
+        args.recorded.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
     s = results["summary"]
     print(
         f"round-1 pass {s['round1_passed']}/{s['completed']} ({s['round1_pass_rate']}) · "
         f"guided pass {s['guided_passed']}/{s['completed']} ({s['guided_pass_rate']}) · "
         f"calls {s['total_model_calls']} · median round {s['median_round_latency_ms']} ms"
     )
-    print(f"wrote {args.out} and {args.recorded}")
+    print(f"wrote {args.out}" + ("" if args.stress else f" and {args.recorded}"))
     return 0
 
 
