@@ -93,6 +93,23 @@ Results on the 2,000-order USD benchmark:
 
 Sandbox: the query must be a single `SELECT`/`WITH` statement (DuckDB's own parser must agree); DDL/DML and session keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `ALTER`, `COPY`, `ATTACH`, `PRAGMA`, `CALL`, `SET`, `INSTALL`, `LOAD`, …) and file/system functions (`read_csv`, `glob`, `query`, `getenv`, …) are refused, ignoring comments and string literals. It runs in the run's DuckDB connection (external access and extension loading disabled) inside a transaction that is always rolled back, with a 5 s interrupt, a 300,000-row cap and a 20,000-character limit.
 
+## Repair with Fireworks Nexus Auto (counterexample-guided)
+
+After **Test custom SQL** finds a query wrong, tick the consent box and choose **Repair with Fireworks Nexus**. RowFlow then asks Fireworks Nexus Auto (`model: "auto"`, 12 s timeout per round, bounded reply) for a corrected query and runs it through the same sandbox and independent oracle. If it still fails, the new failing checks and up to three **anonymized counterexample shapes** (item and payment counts, amounts rounded to whole currency units, expected-vs-got pattern and ratio) are fed into the next round, for at most three rounds. The loop stops the moment a candidate passes; the UI shows a per-round receipt (served model, latency, mismatches per round, failing checks) and **Apply verified SQL**.
+
+- **Privacy:** the request contains only the fixed table schema, your SQL, failing check names/counts and those anonymized shapes — never order IDs, payment IDs, raw rows, file names or source column names. Pinned by tests.
+- **Trust:** the model only proposes SQL; `custom_sql.check_custom_sql()` (sandbox + independent Python totals) is the sole judge. Unsafe candidates are refused by the sandbox and the refusal is fed back.
+- **Cost and failure:** opt-in per request, at most 4 repair requests per run (quota reserved atomically before any call), each up to 3 model calls. Without a key, on rate limit, timeout or malformed output the loop stops with an honest status and the deterministic tester still works. In public-demo mode repair is rate-limited per IP (3 requests per 10 minutes).
+- **Recorded replay:** `web/src/recordedRepair.json` holds receipts measured once on the 2,000-order USD benchmark for the four presets; the UI labels them as a recorded replay (not a live call) when live repair is unavailable or rate-limited.
+
+Measure the repair loop yourself (writes `docs/repair-eval.json`; 10 broken queries, round-1 single-shot vs up-to-3-round guided, served models, median latency; `--dry-run` validates the queries without any model call):
+
+```sh
+cd api
+uv run --locked python -m rowflow.eval_repair --dry-run
+uv run --locked python -m rowflow.eval_repair --call-budget 20   # live; needs FIREWORKS_API_KEY
+```
+
 ## Use your own CSVs
 
 Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to review the detected columns, pick the report currency (**BRL**, **USD**, **EUR** or **GBP**), then **Start analysis**:
@@ -120,7 +137,7 @@ The confirmed report definition is fixed: **one row per order · sum of recorded
 ## How it works
 
 1. **Ingestion** parses the three bounded streams into normalized rows and builds an **independent reference in Python** from the raw payment identities and integer-cent sums — before any join exists. The reference stores the order set, item counts, payment counts, sums, equal-amount flags and source row references.
-2. **Execution** runs approved SQL templates in one in-memory DuckDB connection per run, with external access and extension loading disabled. Users and models never supply SQL.
+2. **Execution** runs the built-in strategy templates in one in-memory DuckDB connection per run, with external access and extension loading disabled. Two optional paths accept SQL — the **Test custom SQL** checker and the consent-gated repair loop — and neither is ever trusted: a user or model query must be a single read-only `SELECT`, runs inside an always-rolled-back transaction with a timeout and row cap, and is judged only by the same independent per-order oracle as the built-in templates.
 3. **Verification** compares the executed result against the reference for every order. Each check reports pass/fail, a mismatch count and sample order IDs:
    - result contains exactly the source orders; one row per order;
    - item count and payment-record count per order;
@@ -216,6 +233,7 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | `POST /api/runs/preview` | Header-only column-mapping check before analysis; returns each file's `headers`. With `partial=true`, unresolved fields are `null` and listed in `issues` instead of failing |
 | `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency` = `BRL`\|`USD`\|`EUR`\|`GBP`) → 201 run summary and baseline |
 | `GET /api/sql-presets` | The four broken example queries for the custom SQL tester |
+| `POST /api/runs/{id}/repair-sql` | Consent-gated counterexample-guided repair (`{"sql": "...", "consent": true}`) → per-round receipts and, only if the oracle passes it, `final_sql` |
 | `POST /api/runs/{id}/check-sql` | Verify a read-only `SELECT` (`{"sql": "..."}`) per order against the reference; 422 with a reason when refused |
 | `POST /api/runs/demo-benchmark` | Create a run from the bundled deterministic 2,000-order USD benchmark |
 | `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, server-side `search` on order IDs, `cursor`, `limit` ≤ 100). `missing` covers orders without item rows **and** orders without payment records; `total` is the filtered count, `mismatch_count` the strategy-wide count |

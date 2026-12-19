@@ -25,6 +25,7 @@ docker run --rm -p 8000:8000 rowflow
 | 0:40 | Click **Distinct amounts** — the usual "fix". | **−$28,161.27**, 230 orders wrong: `SUM(DISTINCT)` silently drops separate payments of the same amount. **Trace equal payments** shows the skipped one. |
 | 0:55 | Click **Group by order**. | **$0.00**, every per-order check passes; **Export verified bundle** unlocks. |
 | 1:05 | **Test custom SQL** → **COALESCE(SUM, 0)** → **Run check**. Edit the SQL or paste your own. | Grand-total drift **$0.00**, yet **47 orders wrong**: unpaid orders reported as $0 instead of NULL. Each wrong order is listed with its exact drift; click one to find it in the ledger. |
+| 1:20 | Tick the consent box → **Repair with Fireworks Nexus**. | Counterexample-guided repair: each round's candidate is judged by the local oracle; the receipt shows mismatches per round, served model and latency, and **Apply verified SQL** loads a passing query. Without a key or when rate-limited, a clearly labelled recorded replay is shown instead. |
 | 1:30 | Terminal, from `api/`: the CLI block below. | `check` exits 0 and writes the bundle; `replay` prints `PASS (0 failures)`; `replay --break-one` exits 1 naming the order it changed; `check --query` exits 1 naming all 47 unpaid orders. |
 
 ```sh
@@ -49,6 +50,7 @@ uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../d
 | Distinct amounts | −$28,161.27 · 230 orders wrong |
 | Group by order | $0.00 · passes every check |
 | Custom SQL: `INNER JOIN` / `COALESCE(SUM, 0)` / `SUM(DISTINCT)` / ungrouped CTE | 89 / 47 / 230 / 954 orders wrong |
+| Repair benchmark (10 broken queries; round-1 vs guided) | reproduce with `uv run --locked python -m rowflow.eval_repair`; results in `docs/repair-eval.json` |
 | Run creation (ingest, reference, load, baseline) | ≈ 0.2 s |
 | Each custom SQL check | ≈ 15–21 ms |
 
@@ -60,7 +62,7 @@ Figures are pinned in the test suite (`api/tests/test_currency_and_benchmark.py`
 - Missing payments stay **NULL**, never zero; IDs stay text, so leading zeros survive; money is integer cents end to end.
 - User SQL runs read-only: one `SELECT` only (checked by DuckDB's own parser), no file or network access, inside a transaction that is always rolled back, with a 5 s limit.
 - The export's assertion is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report cannot certify itself.
-- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result.
+- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. The repair loop sends only the fixed schema, your SQL and anonymized failure shapes (no IDs or rows); every candidate it returns must pass the same local oracle before it is offered as verified.
 
 ## Check the code
 
