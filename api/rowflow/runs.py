@@ -35,6 +35,7 @@ class Run:
     reference: Reference
     warnings: list[dict[str, Any]]
     blocked: str | None
+    currency: str = "BRL"
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     row_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
     advice_calls: int = 0

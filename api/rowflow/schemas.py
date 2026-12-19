@@ -67,8 +67,19 @@ class Counts(BaseModel):
     estimated_joined_rows: int
 
 
+class MappingIssue(BaseModel):
+    file: str
+    field: str
+    problem: Literal["missing", "ambiguous"]
+    candidates: list[str] = []
+
+
 class MappingPreview(BaseModel):
-    mapping: dict[str, dict[str, str]]
+    # In partial mode an unresolved field maps to null and is listed in
+    # `issues`, so the user can pick the column instead of failing.
+    mapping: dict[str, dict[str, str | None]]
+    headers: dict[str, list[str]] = {}
+    issues: list[MappingIssue] = []
 
 
 class RunCreated(BaseModel):

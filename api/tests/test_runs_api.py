@@ -266,7 +266,11 @@ def test_blank_key_returns_422_with_row(client):
 
 def test_unsupported_metric_and_currency_rejected(client):
     assert post_run(client, "basic", metric="revenue").status_code == 422
-    assert post_run(client, "basic", currency="USD").status_code == 422
+    # USD/EUR/GBP are now supported (see test_currency_and_benchmark.py);
+    # anything outside the supported list is still refused.
+    response = post_run(client, "basic", currency="JPY")
+    assert response.status_code == 422
+    assert response.json()["detail"]["expected"] == ["BRL", "USD", "EUR", "GBP"]
 
 
 def test_expansion_limit_returns_413(client, monkeypatch):

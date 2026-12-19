@@ -134,7 +134,7 @@ def test_compare_without_key_still_verifies_locally(client, monkeypatch):
 def test_compare_runs_model_suggested_plan_locally(client, monkeypatch):
     from rowflow import main
 
-    async def fake_advice(ref):
+    async def fake_advice(ref, **_):
         return advisor.Advisory(
             status="ok",
             plan="group_children",
@@ -163,7 +163,7 @@ def test_compare_runs_model_suggested_plan_locally(client, monkeypatch):
 def test_ask_user_executes_nothing(client, monkeypatch):
     from rowflow import main
 
-    async def fake_advice(ref):
+    async def fake_advice(ref, **_):
         return advisor.Advisory(
             status="ok",
             plan="ask_user",
@@ -193,7 +193,7 @@ def test_per_run_quota_blocks_extra_calls(client, monkeypatch):
 
     calls = {"n": 0}
 
-    async def counting_advice(ref):
+    async def counting_advice(ref, **_):
         calls["n"] += 1
         return advisor.Advisory(status="ok", plan="group_children", reason="r", review=False)
 
@@ -224,7 +224,7 @@ def test_simultaneous_advice_cannot_overspend(client, monkeypatch):
 
     calls = {"n": 0}
 
-    async def slow_advice(ref):
+    async def slow_advice(ref, **_):
         calls["n"] += 1
         await asyncio.sleep(0.2)
         return advisor.Advisory(status="ok", plan="group_children", reason="r", review=False)

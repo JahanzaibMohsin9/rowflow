@@ -6,6 +6,8 @@ original /api/sample endpoint is preserved as the smoke test.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from typing import Annotated
 
@@ -14,9 +16,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import advisor, engine, exports, reports
+from . import advisor, benchmark, engine, exports, reports
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
-from .ingestion import MAX_FILE_BYTES, ingest, preview_mapping
+from .ingestion import MAX_FILE_BYTES, ingest, preview_columns, preview_mapping
+from .money import CURRENCIES, DEFAULT_CURRENCY
 from .reference import build_reference
 from .runs import Run, RunStore, new_run_id, new_run_secret
 from .sample import Sample, analyze_sample
@@ -97,14 +100,38 @@ def preview(
     items: Annotated[UploadFile, File()],
     payments: Annotated[UploadFile, File()],
     mapping: Annotated[str | None, Form()] = None,
+    partial: Annotated[bool, Form()] = False,
 ) -> MappingPreview:
-    """Header-only mapping check before any analysis runs."""
+    """Header-only mapping check before any analysis runs. With
+    `partial=true`, unresolved fields come back as null with the file's
+    headers so the importer can let the user choose the column."""
     uploaded = _uploaded(orders, items, payments)
-    return MappingPreview(
-        mapping=preview_mapping(
-            uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
+    if partial:
+        return MappingPreview(
+            **preview_columns(uploaded["orders"], uploaded["items"], uploaded["payments"])
         )
+    resolved = preview_mapping(
+        uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
     )
+    names = {role: _header_names(content) for role, content in uploaded.items()}
+    return MappingPreview(mapping=resolved, headers=names)
+
+
+def _header_names(content: bytes) -> list[str]:
+    text = content.decode("utf-8-sig", errors="replace")
+    first = next(csv.reader(io.StringIO(text, newline="")), [])
+    return [name.strip() for name in first if name.strip()]
+
+
+def _check_contract(metric: str, currency: str) -> None:
+    if metric != "payments_per_order":
+        raise InvalidInput(
+            "only one metric is supported", field="metric", expected=["payments_per_order"]
+        )
+    if currency not in CURRENCIES:
+        raise InvalidInput(
+            "unsupported currency", field="currency", expected=list(CURRENCIES)
+        )
 
 
 @app.post("/api/runs", status_code=201, response_model=RunCreated)
@@ -113,18 +140,29 @@ def create_run(
     items: Annotated[UploadFile, File()],
     payments: Annotated[UploadFile, File()],
     metric: Annotated[str, Form()] = "payments_per_order",
-    currency: Annotated[str, Form()] = "BRL",
+    currency: Annotated[str, Form()] = DEFAULT_CURRENCY,
     mapping: Annotated[str | None, Form()] = None,
 ) -> RunCreated:
-    if metric != "payments_per_order":
-        raise InvalidInput(
-            "only one metric is supported", field="metric", expected=["payments_per_order"]
-        )
-    if currency != "BRL":
-        raise InvalidInput("only BRL is supported", field="currency", expected=["BRL"])
-
+    _check_contract(metric, currency)
     uploaded = _uploaded(orders, items, payments)
+    return _start_run(uploaded, metric, currency, mapping)
 
+
+@app.post("/api/runs/demo-benchmark", status_code=201, response_model=RunCreated)
+def create_benchmark_run() -> RunCreated:
+    """One click: the bundled, deterministic 2,000-order USD benchmark."""
+    data = benchmark.generate()
+    uploaded = {
+        "orders": data.orders_csv,
+        "items": data.items_csv,
+        "payments": data.payments_csv,
+    }
+    return _start_run(uploaded, "payments_per_order", benchmark.CURRENCY, None)
+
+
+def _start_run(
+    uploaded: dict[str, bytes], metric: str, currency: str, mapping: str | None
+) -> RunCreated:
     ingested = ingest(
         uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
     )
@@ -146,6 +184,7 @@ def create_run(
             reference=reference,
             warnings=reports.warnings_for(reference),
             blocked=blocked,
+            currency=currency,
         )
         baseline = reports.execute_strategy(run, BASELINE)
     except Exception:
@@ -220,7 +259,7 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
             else:
                 run.advice_calls += 1
         if advisory is None:
-            advisory = await advisor.request_advice(run.reference)
+            advisory = await advisor.request_advice(run.reference, currency=run.currency)
             if advisory.status == "ok":
                 if advisory.plan == "ask_user":
                     # A clarification request executes nothing.

@@ -7,7 +7,12 @@ import re
 # JSON numbers are only safe for JS consumers up to 2**53 - 1; larger
 # monetary integers cross the wire as strings.
 JS_SAFE = 2**53 - 1
-MAX_ABS_CENTS = 10**15  # R$10 trillion in a single amount is unsupported
+MAX_ABS_CENTS = 10**15  # 10 trillion units in a single amount is unsupported
+
+# Supported report currencies (all with two minor-unit digits) and their
+# display symbols. BRL stays the default for the sample and existing runs.
+CURRENCIES: dict[str, str] = {"BRL": "R$", "USD": "$", "EUR": "€", "GBP": "£"}
+DEFAULT_CURRENCY = "BRL"
 
 _AMOUNT = re.compile(r"^[+-]?[0-9]{1,15}(?:\.[0-9]{1,2})?$")
 

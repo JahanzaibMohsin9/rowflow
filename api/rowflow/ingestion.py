@@ -380,3 +380,42 @@ def preview_mapping(
         names, _reader = _read_header(content, role)
         mapping[role] = _resolve_mapping(role, names, explicit[role])
     return mapping
+
+
+def preview_columns(
+    orders_csv: bytes,
+    items_csv: bytes,
+    payments_csv: bytes,
+) -> dict[str, Any]:
+    """Header-only detection for the interactive importer. Unlike
+    preview_mapping, a missing or ambiguous column does not fail: the field
+    maps to None and is reported as an issue with its candidate columns, so
+    the user can choose. Structural header problems (no header, duplicate
+    names, invalid UTF-8) still raise."""
+    headers: dict[str, list[str]] = {}
+    mapping: dict[str, dict[str, str | None]] = {}
+    issues: list[dict[str, Any]] = []
+    for role, content in (
+        ("orders", orders_csv),
+        ("items", items_csv),
+        ("payments", payments_csv),
+    ):
+        names, _reader = _read_header(content, role)
+        headers[role] = [n for n in names if n]
+        mapping[role] = {}
+        for field, candidates in CANDIDATES[role].items():
+            wanted = {c.lower() for c in candidates}
+            matches = sorted({n for n in names if n and n.lower() in wanted})
+            if len(matches) == 1:
+                mapping[role][field] = matches[0]
+                continue
+            mapping[role][field] = None
+            issues.append(
+                {
+                    "file": role,
+                    "field": field,
+                    "problem": "ambiguous" if matches else "missing",
+                    "candidates": matches,
+                }
+            )
+    return {"mapping": mapping, "headers": headers, "issues": issues}

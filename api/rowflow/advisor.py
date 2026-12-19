@@ -89,7 +89,7 @@ def load_api_key() -> str | None:
         return None
 
 
-def structural_summary(ref: Reference) -> dict[str, Any]:
+def structural_summary(ref: Reference, currency: str = "BRL") -> dict[str, Any]:
     """Fixed, aggregate-only view of the run. Nothing here identifies the
     source data."""
     orders = list(ref.orders.values())
@@ -98,7 +98,7 @@ def structural_summary(ref: Reference) -> dict[str, Any]:
     return {
         "grain": "one row per order",
         "metric": "sum of recorded payment records per order",
-        "currency": "BRL",
+        "currency": currency,
         "parent_table": {"rows": ref.order_count, "distinct_keys": ref.order_count},
         "item_child": {
             "rows": ref.item_rows,
@@ -149,7 +149,7 @@ def _parse_advice(text: str) -> AdvicePlan | None:
 
 
 async def request_advice(
-    ref: Reference, client: httpx.AsyncClient | None = None
+    ref: Reference, client: httpx.AsyncClient | None = None, currency: str = "BRL"
 ) -> Advisory:
     """One bounded, consent-gated advice call. The caller reserves the
     per-run quota BEFORE awaiting this, so concurrent requests cannot
@@ -165,7 +165,7 @@ async def request_advice(
         "temperature": 0,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(structural_summary(ref))},
+            {"role": "user", "content": json.dumps(structural_summary(ref, currency))},
         ],
     }
     headers = {"Authorization": f"Bearer {key}"}
