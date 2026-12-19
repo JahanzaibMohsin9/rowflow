@@ -281,6 +281,10 @@ The same ingestion, independent reference and verification run from a terminal. 
 
 ```sh
 cd api
+# Or via the installed console entry point (same commands, same exit codes)
+uv run --locked rowflow --help
+uv run --locked rowflow check-general --preset saas_arr
+
 # Write the deterministic 2,000-order USD benchmark as CSV files
 uv run --locked python -m rowflow.benchmark --out ../demo
 
@@ -300,6 +304,65 @@ uv run --locked python -m rowflow.replay ../demo/export.zip ../demo --break-one
 `rowflow.check` options: `--strategy naive_join|distinct_amounts|group_children`, `--query FILE`, `--currency`, `--mapping JSON`, `--export ZIP` (built-in strategy only, written when it passes), `--limit N`, `--json`. `rowflow.replay` runs the bundle's own `repaired.sql` and the exact generated load statements against `orders.csv`, `items.csv` and `payments.csv` in the folder (rename with `--orders/--items/--payments`) and prints `PASS (0 failures)` or every failing `(order_id, failure)` row. `--break-one` freezes the correct report and adds one cent to one order's total — a simulated regression the assertion must name (changing an input row instead would move both sides of the comparison, because the view recomputes from the inputs).
 
 On the benchmark, `check` with a `COALESCE(SUM(p.cents), 0)` query exits 1 with a **$0.00** grand-total drift and names all 47 unpaid orders; `replay --break-one` exits 1 naming order `0000001`.
+
+## Use from a coding agent (MCP)
+
+RowFlow ships a zero-dependency MCP server over stdio (JSON-RPC 2.0: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). The root `.mcp.json` registers it for Claude Code, Cursor, Codex and any other stdio MCP client:
+
+```json
+{
+  "mcpServers": {
+    "rowflow": {
+      "command": "uv",
+      "args": ["run", "--locked", "--project", "api", "python", "-m", "rowflow.mcp_server"]
+    }
+  }
+}
+```
+
+| MCP tool | What it does |
+|---|---|
+| `rowflow_list_benchmarks` | The payment-mode schema plus the three multi-domain benchmarks (`saas_arr`, `ad_roas`, `health_claims`), their contracts and broken SQL presets. |
+| `rowflow_check_sql` | Verifies a read-only `SELECT` key-by-key against the independent pre-join oracle and DuckDB rollback sandbox — either `domain` (a built-in domain) or `contract` + `tables` (`[{name, path}]` for local CSVs). Returns pass/fail, failing checks, drift per metric and the worst keys. 100% offline; never writes files. |
+| `rowflow_race_repair` | Runs the 4-lane Fireworks race only when `allow_live: true` **and** `FIREWORKS_API_KEY` is configured (paid). Default `allow_live: false` returns the clearly labelled offline recorded race receipt for a built-in preset and makes no model call. |
+| `rowflow_export_bundle` | Writes `repaired.sql`, `assert_conservation.sql` and `reconciliation_report.json` to the explicit `output_path` zip **only** when the SQL passes every conservation check; otherwise writes nothing and explains why. |
+
+The server is offline by default so an agent can never trigger accidental spend. Try it without a client:
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | uv run --locked --project api python -m rowflow.mcp_server
+```
+
+## Use in CI (GitHub Action)
+
+`action.yml` is a composite action that verifies data with RowFlow, writes a Markdown reconciliation summary to the job summary and fails the workflow when conservation drift is detected (offline, deterministic, no model calls).
+
+```yaml
+- uses: actions/checkout@v4
+- uses: JahanzaibMohsin9/rowflow@main
+  with:                                   # payment mode
+    orders: data/orders.csv
+    items: data/items.csv
+    payments: data/payments.csv
+    currency: USD
+    # query: report.sql                  # optional: verify your own SELECT instead of a built-in strategy
+
+- uses: JahanzaibMohsin9/rowflow@main
+  with:                                   # general any-table mode (preset …)
+    preset: saas_arr
+    export-path: out/rowflow.zip          # written only when checks pass
+
+- uses: JahanzaibMohsin9/rowflow@main
+  with:                                   # general any-table mode (contract + tables + query)
+    contract: contract.json
+    tables: |
+      accounts=accounts.csv
+      invoices=invoices.csv
+      credits=credits.csv
+    query: report.sql
+```
+
+Inputs: payment mode `orders`, `items`, `payments`, `strategy` (default `group_children`), `currency`, `mapping`, `query`; general mode `preset` (or `contract` + `tables` newline `name=path` + `query`); `export-path` for both. Outputs: `passed` and `exit-code`. Exit codes match the CLI: 0 pass, 1 drift, 2 unusable input. The workflow's own `selftest` job exercises the action, the console entry point (`uv run --locked rowflow …`), payment and general replay with `--break-one`, and an MCP stdio smoke.
 
 ## Optional Nexus Auto advice
 

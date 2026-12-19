@@ -75,6 +75,12 @@ From `api/`, run `uv run --locked python -m rowflow.eval_replay` to compare a to
 - The export's assertion is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report cannot certify itself.
 - The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. The 4-lane race sends only the table schema, the contract, your SQL, failing check names and anonymized failure shapes (child-row counts and rounded amounts — no key values or rows); the same local oracle decides which lane, if any, wins. Live repair sends your entire SQL, including comments and literals, plus the schema and failure feedback. Remove sensitive text first. Every candidate is checked locally. Leave the server key unset for a replay-only deployment.
 
+## Automate it
+
+- **CLI:** `uv run --locked rowflow check-general --preset saas_arr`, `rowflow check …`, `rowflow replay … --break-one` (see the README's command-line section).
+- **Coding agents (MCP):** the zero-dependency stdio server in `.mcp.json` exposes `rowflow_check_sql`, `rowflow_list_benchmarks`, `rowflow_race_repair` (offline recorded replay by default; live only with explicit `allow_live: true`) and `rowflow_export_bundle`.
+- **CI:** the composite `action.yml` verifies payment or any-table data, writes a Markdown reconciliation summary to the job summary and fails the workflow on drift.
+
 ## Check the code
 
 ```sh
