@@ -1789,3 +1789,211 @@ pre {
     transition: none !important;
   }
 }
+
+/* Test custom SQL drawer */
+.custom-sql {
+  margin-bottom: 18px;
+  padding: 18px 21px 20px;
+  scroll-margin-top: 18px;
+}
+.custom-sql > .row {
+  justify-content: space-between;
+}
+.custom-sql h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.custom-sql h2 svg {
+  color: var(--violet);
+}
+.custom-sql .hint,
+.custom-sql .why {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  margin-top: 8px;
+}
+.custom-sql code {
+  font: 500 12px var(--mono);
+  background: #f2f3f8;
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+.custom-sql .why {
+  color: var(--ink);
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.presets button {
+  font-size: 13px;
+  font-weight: 650;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: white;
+  color: var(--ink);
+}
+.presets button[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: #f1efff;
+  color: var(--violet);
+}
+.custom-sql textarea {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  font: 500 12.5px/1.6 var(--mono);
+  color: #e9ebff;
+  background: #12162d;
+  border: 1px solid #12162d;
+  border-radius: 11px;
+  padding: 14px 16px;
+  resize: vertical;
+  tab-size: 2;
+}
+.custom-sql textarea:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+.custom-sql > .actions {
+  margin-top: 12px;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.custom-sql > .actions small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.custom-sql .error-box {
+  margin-top: 12px;
+}
+.sql-result {
+  margin-top: 16px;
+}
+.verdict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 720;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.verdict.good {
+  color: var(--green);
+}
+.verdict.bad {
+  color: var(--red);
+}
+.verdict small {
+  color: var(--muted);
+  font: 500 12px var(--mono);
+  margin-left: auto;
+}
+.sql-result .totals {
+  margin-bottom: 10px;
+}
+.compare-line {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0 12px;
+}
+.compare-line b {
+  color: var(--ink);
+}
+.sql-result .checks {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.sql-result .checks li:nth-child(-n + 2) {
+  border-block-start: 0;
+}
+.sql-mismatches {
+  margin-top: 14px;
+}
+.sql-mismatches h3 {
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sql-mismatches h3 small {
+  font: 600 12px var(--mono);
+  background: #eff1f7;
+  color: var(--muted);
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.sql-miss.legend {
+  background: #f7f8fd;
+  border-radius: 8px 8px 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
+  gap: 10px;
+  padding: 6px 12px;
+  color: var(--muted);
+  font: 600 10.5px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+button.sql-miss {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  border-radius: 0;
+}
+button.sql-miss:hover {
+  background: #f7f8fd;
+}
+button.sql-miss b {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+button.sql-miss .bad {
+  color: var(--red);
+  font-weight: 700;
+}
+button.sql-miss small {
+  color: var(--muted);
+}
+@media (max-width: 620px) {
+  .custom-sql {
+    padding: 16px 14px;
+  }
+  .sql-miss.legend {
+    display: none;
+  }
+  button.sql-miss {
+    grid-template-columns: 1fr 1fr;
+  }
+  button.sql-miss [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font: 600 10.5px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  button.sql-miss small {
+    grid-column: 1 / -1;
+  }
+}

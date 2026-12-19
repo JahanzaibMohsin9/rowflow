@@ -7,6 +7,7 @@ import {
   Loader2,
   ScanSearch,
   Sparkles,
+  Terminal,
   TriangleAlert,
   Info as InfoIcon,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import type {
 } from "./types";
 import { centsBig, fmtInt, fmtSigned } from "./format";
 import PaymentFlow from "./PaymentFlow";
+import CustomSql from "./CustomSql";
 import { CurrencyContext } from "./currency";
 import { Ledger, Overview, Totals } from "./Workspace";
 
@@ -133,6 +135,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
   const [trace, setTrace] = useState<OrderTrace | null>(null);
   const [traceError, setTraceError] = useState(false);
   const [traceAttempt, setTraceAttempt] = useState(0);
+  const [sqlOpen, setSqlOpen] = useState(false);
   const firstPage = useRef(true);
   const workspace = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
@@ -371,6 +374,14 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
             equal payments
           </button>
         )}
+        <button
+          className="secondary"
+          aria-expanded={sqlOpen}
+          disabled={!!run.blocked}
+          onClick={() => setSqlOpen((v) => !v)}
+        >
+          <Terminal size={15} /> Test custom SQL
+        </button>
         <label
           className="consent"
           title="Optional. Sends only aggregate counts to Fireworks when you compare. May incur charges."
@@ -410,6 +421,26 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
           </a>
         )}
       </div>
+      {sqlOpen && !run.blocked && (
+        <CustomSql
+          runId={run.run_id}
+          orderCount={run.counts.orders}
+          sourceCents={run.source.payment_cents}
+          grouped={reports.group_children}
+          onClose={() => setSqlOpen(false)}
+          onNeedGrouped={() => {
+            if (!comparing && !reports.group_children)
+              void compute(["group_children"], "group_children");
+          }}
+          onFind={(orderId) => {
+            setFilter("all");
+            setSearch(orderId);
+            workspace.current
+              ?.querySelector(".evidence")
+              ?.scrollIntoView?.({ block: "start" });
+          }}
+        />
+      )}
       {findError && (
         <p role="alert" className="error-box">
           Could not load an equal-payment order. Try again or reimport the files.

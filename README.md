@@ -57,6 +57,21 @@ Choose **Import CSVs**, then **Try 2,000-order USD dataset**. RowFlow generates 
 | Group by order | $0.00 · passes every check |
 | Orders without items / without payments / with equal payments | 89 / 47 / 230 |
 
+## Test your own SQL
+
+After any import (or the benchmark), choose **Test custom SQL**. Pick one of four realistic broken queries or paste your own read-only `SELECT` over `orders(order_id)`, `items(order_id, item_id)` and `payments(order_id, payment_id, cents)`, returning `order_id` and `paid_cents` (integer cents) and optionally `item_count` and `payment_count`. **Run check** verifies it per order against the same independent Python totals as the built-in plans and lists the orders it gets wrong, largest drift first, beside the verified **Group by order** total. Click an order to find it in the ledger. It is deterministic and local: no model call, nothing exported.
+
+Results on the 2,000-order USD benchmark:
+
+| Broken query | Orders wrong | Grand-total drift | Failing checks |
+|---|---:|---:|---|
+| `INNER JOIN` to items | 89 | −$4,725.00 | order set, grand total |
+| `COALESCE(SUM, 0)` | 47 | **$0.00** | amount per order only — the total looks right |
+| `SUM(DISTINCT)` | 230 | −$28,161.27 | amount per order, grand total |
+| Ungrouped CTE join (counts use `DISTINCT`) | 954 | +$1,154,429.19 | amount per order, grand total |
+
+Sandbox: the query must be a single `SELECT`/`WITH` statement (DuckDB's own parser must agree); DDL/DML and session keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `ALTER`, `COPY`, `ATTACH`, `PRAGMA`, `CALL`, `SET`, `INSTALL`, `LOAD`, …) and file/system functions (`read_csv`, `glob`, `query`, `getenv`, …) are refused, ignoring comments and string literals. It runs in the run's DuckDB connection (external access and extension loading disabled) inside a transaction that is always rolled back, with a 5 s interrupt, a 300,000-row cap and a 20,000-character limit.
+
 ## Use your own CSVs
 
 Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to review the detected columns, pick the report currency (**BRL**, **USD**, **EUR** or **GBP**), then **Start analysis**:
@@ -152,6 +167,8 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | `GET /api/health`, `GET /api/sample` | Liveness and the synthetic demonstration |
 | `POST /api/runs/preview` | Header-only column-mapping check before analysis; returns each file's `headers`. With `partial=true`, unresolved fields are `null` and listed in `issues` instead of failing |
 | `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency` = `BRL`\|`USD`\|`EUR`\|`GBP`) → 201 run summary and baseline |
+| `GET /api/sql-presets` | The four broken example queries for the custom SQL tester |
+| `POST /api/runs/{id}/check-sql` | Verify a read-only `SELECT` (`{"sql": "..."}`) per order against the reference; 422 with a reason when refused |
 | `POST /api/runs/demo-benchmark` | Create a run from the bundled deterministic 2,000-order USD benchmark |
 | `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, server-side `search` on order IDs, `cursor`, `limit` ≤ 100). `missing` covers orders without item rows **and** orders without payment records; `total` is the filtered count, `mismatch_count` the strategy-wide count |
 | `GET /api/runs/{id}/orders/{key}` | One order trace by opaque key |

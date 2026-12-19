@@ -171,3 +171,30 @@ export interface ApiError {
   limit_rows?: number;
   actual_rows?: number;
 }
+
+export interface SqlPreset {
+  key: string;
+  label: string;
+  why: string;
+  sql: string;
+}
+
+export interface CustomSqlMismatch {
+  order_id: string;
+  source_cents: Cents | null;
+  reported_cents: Cents | null;
+  difference_cents: Cents | null;
+  reason: string;
+}
+
+export interface CustomSqlResult {
+  label: string;
+  columns: string[];
+  elapsed_ms: number;
+  rows_returned: number;
+  totals: { source_cents: Cents | null; reported_cents: Cents; difference_cents: Cents };
+  checks: CheckResult[];
+  passed: boolean;
+  mismatch_total: number;
+  mismatches: CustomSqlMismatch[];
+}
