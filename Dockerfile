@@ -36,4 +36,7 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
   CMD ["/app/api/.venv/bin/python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('PORT', '8000'), timeout=2)"]
 
 # One worker: runs live in this process's memory.
-CMD ["sh", "-c", "exec /app/api/.venv/bin/uvicorn rowflow.main:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers"]
+# Caddy runs on the host and proxies to this container over loopback
+# (run with --network host), so X-Forwarded-For is trusted only from
+# 127.0.0.1 and gives true per-IP public-demo rate limiting.
+CMD ["sh", "-c", "exec /app/api/.venv/bin/uvicorn rowflow.main:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1"]

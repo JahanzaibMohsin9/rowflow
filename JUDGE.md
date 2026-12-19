@@ -1,5 +1,7 @@
 # Judge RowFlow in 2 minutes
 
+**Live demo:** [https://rowflow.duckdns.org](https://rowflow.duckdns.org) — or run the one container below.
+
 **Track:** Indie · **Model category:** Open + closed (Nexus Auto)
 
 A finance analyst needs one payment total per order before publishing a report. The example balances to the cent, yet 436 orders appear more than once. RowFlow verifies SQL against raw payment records and produces a regression check. You can reproduce the walkthrough without a key.
@@ -26,6 +28,7 @@ docker run --rm -p 8000:8000 rowflow
 | 0:55 | Scroll to **Built-in strategies**. Compare Original join, Distinct amounts and Group by order. | Original join overstates by $1,154,429.19. DISTINCT understates by $28,161.27. Group by order passes. Its bundle contains the built-in query and checks. |
 | 1:15 | Try **COALESCE(SUM, 0)** and **Run check**. | Another balanced report hides 47 unpaid orders. Live repair is optional and requires consent and a server key. |
 | 1:30 | Run the first four `uv` commands below from `api/`. | The bundle passes, then replay with a one-cent change exits 1 and identifies order 0000001. |
+| 1:45 | Switch the header to **Any tables & SQL race** → **SaaS B2B ARR** → **Run oracle check** → tick consent → **Launch 4-lane Fireworks Ultra-Fast race**. | Four lanes race side by side (CTE pre-aggregation, filter/NULL preservation, minimal-diff, derived table); the fastest oracle-passing lane is marked **WINNER**, with wall time vs sequential speedup, the winning SQL diff, **Apply verified SQL** and **Export verified bundle**. Without a server key or when rate-limited, a clearly labelled recorded replay of the measured run is shown. |
 
 The following terminal example uses a POSIX shell. For the same visual trace on five invented orders, open a fresh tab. The first order shows R$957.56 → R$239.39 → R$478.78 as you change strategies.
 
@@ -54,6 +57,9 @@ uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../d
 | Custom SQL: `INNER JOIN` / `COALESCE(SUM, 0)` / `SUM(DISTINCT)` / ungrouped CTE | 89 / 47 / 230 / 954 orders wrong |
 | Repair benchmark, 10 broken queries, live Nexus Auto: round-1 pass / guided pass | **10 / 10 · 10 / 10** · 10 calls · median round 1,571.5 ms (`docs/repair-eval.json`) |
 | Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
+| **18-query multi-domain 4-lane race** (live, 6 queries per domain): single-shot vs race | **11 / 18 (61.1%)** vs **18 / 18 (100%)** · 0 false passes · 72 calls (`docs/race-eval.json`) |
+| Race wall time vs sequential lane time | median **2,104.5 ms** vs 6,454 ms → **≈3.1× speedup** (p90 2,377 ms); first oracle pass 1,250.5 ms |
+| Race served models · lanes that won | `deepseek-v4p1-flash-1214-ultrafast` ×50 · `glm-5p3` ×22 · lane 1 ×6, lane 2 ×1, lane 3 ×5, lane 4 ×6 |
 | Run creation (ingest, reference, load, baseline) | ≈ 0.2 s |
 | Each custom SQL check | ≈ 15–21 ms |
 
@@ -67,7 +73,7 @@ From `api/`, run `uv run --locked python -m rowflow.eval_replay` to compare a to
 - Missing payments stay **NULL**, never zero; IDs stay text, so leading zeros survive; money is integer cents end to end.
 - User SQL runs read-only: one `SELECT` only (checked by DuckDB's own parser), no file or network access, inside a transaction that is always rolled back, with a 5 s limit.
 - The export's assertion is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report cannot certify itself.
-- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. Live repair sends your entire SQL, including comments and literals, plus the schema and failure feedback. Remove sensitive text first. Every candidate is checked locally. Leave the server key unset for a replay-only deployment.
+- The optional Nexus Auto advisor is consent-gated, sends only aggregate counts, can only pick a built-in plan, and is **off in the public demo**. It never approves a result. The 4-lane race sends only the table schema, the contract, your SQL, failing check names and anonymized failure shapes (child-row counts and rounded amounts — no key values or rows); the same local oracle decides which lane, if any, wins. Live repair sends your entire SQL, including comments and literals, plus the schema and failure feedback. Remove sensitive text first. Every candidate is checked locally. Leave the server key unset for a replay-only deployment.
 
 ## Check the code
 
