@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import AnyTablesView from "./AnyTablesView";
+import RacePanel, { prettySql } from "./RacePanel";
 import type {
   GeneralCheckResult,
   GeneralDomain,
@@ -276,5 +277,143 @@ describe("any-table workspace", () => {
       ],
       passthrough_cols: ["tier"],
     });
+  });
+});
+
+
+describe("polish sweep", () => {
+  const passingCheck: GeneralCheckResult = {
+    ...failingCheck,
+    passed: true,
+    mismatch_total: 0,
+    mismatches: [],
+    checks: failingCheck.checks.map((c) => ({ ...c, passed: true, mismatch_count: 0 })),
+    totals: { paid_invoice_cents: { expected: 84460601, reported: 84460601, difference: 0 } },
+  };
+
+  it("offers a zero-call recorded replay without consent and never calls the live race", async () => {
+    await openSaas();
+    const replay = screen.getByRole("button", { name: /Replay recorded race \(0 calls\)/ });
+    expect((replay as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(replay);
+    expect(raceGeneralRepair).not.toHaveBeenCalled();
+    const panel = screen.getByRole("region", { name: "4-lane repair race" });
+    expect(within(panel).getByText(/Recorded replay — measured 2026-12-19T21:00:00Z/)).toBeTruthy();
+    expect(within(panel).getByText("WINNER")).toBeTruthy();
+    expect(within(panel).getAllByText("recorded-model").length).toBeGreaterThan(0);
+  });
+
+  it("re-runs the oracle check when verified SQL is applied", async () => {
+    checkGeneralSql.mockResolvedValueOnce(failingCheck).mockResolvedValueOnce(passingCheck);
+    await openSaas();
+    fireEvent.click(screen.getByRole("button", { name: /Run oracle check/ }));
+    expect(await screen.findByText(/409 keys wrong/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Send this SQL/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Launch 4-lane Fireworks Ultra-Fast race/ }));
+    const panel = await screen.findByRole("region", { name: "4-lane repair race" });
+    fireEvent.click(within(panel).getByRole("button", { name: /Apply verified SQL/ }));
+    await waitFor(() =>
+      expect(checkGeneralSql).toHaveBeenLastCalledWith("grun-1", raceVerified.final_sql)
+    );
+    expect(
+      await screen.findByText("Every grain key reconciles with the independent pre-join oracle.")
+    ).toBeTruthy();
+    expect((screen.getByLabelText("General SQL") as HTMLTextAreaElement).value).toBe(
+      raceVerified.final_sql
+    );
+  });
+
+  it("prints the unavailable note once and still shows the recorded fallback", async () => {
+    raceGeneralRepair.mockResolvedValue({
+      status: "unavailable",
+      note: "No Fireworks API key configured; the deterministic oracle still works",
+      final_sql: null, winning_lane: null, winning_round: null, rounds: [],
+      wall_ms: 0, sum_lane_ms: 0, model: null,
+    });
+    await openSaas();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Send this SQL/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Launch 4-lane Fireworks Ultra-Fast race/ }));
+    const note = await screen.findByText(/Live race advisor unavailable/);
+    expect(note.textContent).toBe(
+      "Live race advisor unavailable — No Fireworks API key configured; the deterministic oracle still works."
+    );
+    expect(note.textContent?.match(/still works/g)).toHaveLength(1);
+    expect(screen.getByText(/Recorded replay — measured/)).toBeTruthy();
+  });
+
+  it("cascades upload state when the grain table changes and supports two metrics", async () => {
+    const mk = (name: string, text: string) =>
+      ({ name, text: async () => text }) as unknown as File;
+    const files = [
+      mk("accounts.csv", "account_id,tier\n001,gold\n"),
+      mk("invoices.csv", "account_id,amount_usd,status\n001,10.00,paid\n"),
+      mk("credits.csv", "account_id,credit_usd\n001,1.00\n"),
+    ];
+    createGeneralRun.mockResolvedValue({ ...runSummary, run_id: "grun-up", preset: undefined, presets: [] });
+    render(<AnyTablesView />);
+    fireEvent.click(await screen.findByRole("button", { name: /Upload any 2–4 CSVs/ }));
+    fireEvent.change(screen.getByLabelText("Upload CSV files"), { target: { files } });
+    expect(await screen.findByLabelText("Grain table")).toBeTruthy();
+    // initial: grain=accounts, metric=invoices; pick a passthrough column
+    fireEvent.click(screen.getByRole("checkbox", { name: "tier" }));
+    expect((screen.getByLabelText("Grain key") as HTMLSelectElement).value).toBe("account_id");
+
+    // change grain table to invoices: grain key resets to its first column,
+    // passthrough (accounts.tier) is cleared, metric moves off the grain table
+    fireEvent.change(screen.getByLabelText("Grain table"), { target: { value: "invoices" } });
+    expect((screen.getByLabelText("Grain key") as HTMLSelectElement).value).toBe("account_id");
+    expect(screen.queryByRole("checkbox", { name: "tier" })).toBeNull();
+    const metricTable = screen.getByLabelText("Metric table") as HTMLSelectElement;
+    expect(metricTable.value).not.toBe("invoices");
+    expect(Array.from(metricTable.options).map((o) => o.value)).not.toContain("invoices");
+
+    // configure metric 1 on credits and add a second metric on accounts
+    fireEvent.change(metricTable, { target: { value: "credits" } });
+    fireEvent.change(screen.getByLabelText("Amount column"), { target: { value: "credit_usd" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add second conserved metric/ }));
+    expect(screen.getByLabelText("Metric table (metric 2)")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Output column name (metric 2)"), {
+      target: { value: "refund_cents" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Create run/ }));
+    await waitFor(() => expect(createGeneralRun).toHaveBeenCalled());
+    const [, sent] = createGeneralRun.mock.calls[0];
+    expect(sent.metrics).toHaveLength(2);
+    expect(sent.metrics?.[0]).toMatchObject({
+      table: "credits", amount_col: "credit_usd", output_col: "metric_cents",
+    });
+    expect(sent.metrics?.[1]).toMatchObject({ output_col: "refund_cents" });
+    expect(sent.passthrough_cols).toEqual([]);
+  });
+
+  it("pretty-prints single-line SQL for the diff only and leaves raw SQL alone", () => {
+    const oneLine =
+      "SELECT a.account_id, a.tier, SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS paid FROM accounts a LEFT JOIN invoices i ON i.account_id = a.account_id WHERE i.status = 'paid' GROUP BY a.account_id, a.tier";
+    const pretty = prettySql(oneLine);
+    expect(pretty.split("\n")).toEqual([
+      "SELECT a.account_id, a.tier, SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS paid",
+      "FROM accounts a",
+      "LEFT JOIN invoices i ON i.account_id = a.account_id",
+      "WHERE i.status = 'paid'",
+      "GROUP BY a.account_id, a.tier",
+    ]);
+    expect(prettySql("WITH x AS (\n  SELECT 1\n)\nSELECT * FROM x")).toContain("\n  SELECT 1\n");
+    // Render: the diff shows pretty lines while Apply still uses the raw SQL.
+    const raw = oneLine;
+    const applied: string[] = [];
+    render(
+      <RacePanel
+        result={{ ...raceVerified, final_sql: raw }}
+        originalSql="SELECT a.account_id FROM accounts a"
+        onApply={(q) => applied.push(q)}
+        applied={false}
+        exportHref="/api/general/runs/grun-1/export?sql=x"
+      />
+    );
+    const diff = screen.getByLabelText("Winning SQL diff");
+    expect(diff.textContent).toContain("+ GROUP BY a.account_id, a.tier");
+    expect(diff.textContent).toContain("+ LEFT JOIN invoices i ON i.account_id = a.account_id");
+    fireEvent.click(screen.getByRole("button", { name: /Apply verified SQL/ }));
+    expect(applied).toEqual([raw]);
   });
 });

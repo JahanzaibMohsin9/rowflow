@@ -9,6 +9,7 @@ import {
   Database,
   FileSpreadsheet,
   HeartPulse,
+  History,
   Layers,
   Loader2,
   Megaphone,
@@ -117,6 +118,36 @@ function describeError(e: unknown): string {
 
 type UploadTable = { file: File; name: string; columns: string[] };
 
+type MetricForm = {
+  table: string;
+  keyCol: string;
+  amountCol: string;
+  outputCol: string;
+  filterCol: string;
+  filterValue: string;
+};
+
+function pickAmount(table: UploadTable | undefined): string {
+  if (!table) return "";
+  return (
+    table.columns.find((c) => /amount|usd|cents|value|total/i.test(c)) ??
+    table.columns[1] ??
+    table.columns[0] ??
+    ""
+  );
+}
+
+function defaultMetric(table: UploadTable, grainKey: string, index = 0): MetricForm {
+  return {
+    table: table.name,
+    keyCol: table.columns.includes(grainKey) ? grainKey : (table.columns[0] ?? ""),
+    amountCol: pickAmount(table),
+    outputCol: index === 0 ? "metric_cents" : "metric_2_cents",
+    filterCol: "",
+    filterValue: "",
+  };
+}
+
 export default function AnyTablesView() {
   const [domains, setDomains] = useState<GeneralDomain[]>([]);
   const [domainsError, setDomainsError] = useState(false);
@@ -131,6 +162,7 @@ export default function AnyTablesView() {
   const [consent, setConsent] = useState(false);
   const [racing, setRacing] = useState(false);
   const [raceResult, setRaceResult] = useState<RaceResult | null>(null);
+  const [raceRecorded, setRaceRecorded] = useState(false);
   const [applied, setApplied] = useState(false);
 
   // Upload form state (client-side header sniffing only; the server
@@ -139,12 +171,7 @@ export default function AnyTablesView() {
   const [uploadTables, setUploadTables] = useState<UploadTable[]>([]);
   const [grainTable, setGrainTable] = useState("");
   const [grainKey, setGrainKey] = useState("");
-  const [metricTable, setMetricTable] = useState("");
-  const [metricKey, setMetricKey] = useState("");
-  const [amountCol, setAmountCol] = useState("");
-  const [filterCol, setFilterCol] = useState("");
-  const [filterValue, setFilterValue] = useState("");
-  const [outputCol, setOutputCol] = useState("metric_cents");
+  const [metrics, setMetrics] = useState<MetricForm[]>([]);
   const [passthrough, setPassthrough] = useState<string[]>([]);
 
   useEffect(() => {
@@ -163,11 +190,16 @@ export default function AnyTablesView() {
       ? RECORDED.presets[domainKey]?.[activePreset]
       : undefined;
   const showRecorded =
-    !!recordedEntry && !!raceResult && raceResult.status !== "verified" && !applied;
+    !!recordedEntry &&
+    !!raceResult &&
+    !raceRecorded &&
+    raceResult.status !== "verified" &&
+    !applied;
 
   function resetResults() {
     setCheckResult(null);
     setRaceResult(null);
+    setRaceRecorded(false);
     setApplied(false);
     setError(null);
   }
@@ -215,13 +247,67 @@ export default function AnyTablesView() {
     const m = tables[1];
     setGrainTable(g.name);
     setGrainKey(g.columns[0] ?? "");
-    setMetricTable(m.name);
-    setMetricKey(m.columns.includes(g.columns[0]) ? g.columns[0] : (m.columns[0] ?? ""));
-    setAmountCol(m.columns.find((c) => /amount|usd|cents|value|total/i.test(c)) ?? m.columns[1] ?? "");
-    setFilterCol("");
-    setFilterValue("");
-    setOutputCol("metric_cents");
+    setMetrics([defaultMetric(m, g.columns[0] ?? "", 0)]);
     setPassthrough([]);
+  }
+
+  function updateMetric(index: number, patch: Partial<MetricForm>) {
+    setMetrics((prev) => prev.map((m, i) => (i === index ? { ...m, ...patch } : m)));
+  }
+
+  // Changing the grain table resets everything that depends on its columns:
+  // the grain key, the passthrough selection, and any metric that pointed at
+  // the old grain table or at columns the new metric table does not have.
+  function chooseGrainTable(name: string) {
+    const table = uploadTables.find((t) => t.name === name);
+    const key = table?.columns[0] ?? "";
+    setGrainTable(name);
+    setGrainKey(key);
+    setPassthrough([]);
+    const fallback = uploadTables.find((t) => t.name !== name);
+    setMetrics((prev) =>
+      prev.map((m) => {
+        const current = uploadTables.find((t) => t.name === m.table);
+        const nextTable = m.table !== name && current ? current : fallback;
+        if (!nextTable) return m;
+        const nextKey = nextTable.columns.includes(key)
+          ? key
+          : nextTable.columns.includes(m.keyCol)
+            ? m.keyCol
+            : (nextTable.columns[0] ?? "");
+        const filterCol = nextTable.columns.includes(m.filterCol) ? m.filterCol : "";
+        return {
+          ...m,
+          table: nextTable.name,
+          keyCol: nextKey,
+          amountCol: nextTable.columns.includes(m.amountCol) ? m.amountCol : pickAmount(nextTable),
+          filterCol,
+          filterValue: filterCol ? m.filterValue : "",
+        };
+      }),
+    );
+  }
+
+  function chooseMetricTable(index: number, name: string) {
+    const table = uploadTables.find((t) => t.name === name);
+    if (!table) return;
+    updateMetric(index, {
+      table: name,
+      keyCol: table.columns.includes(grainKey) ? grainKey : (table.columns[0] ?? ""),
+      amountCol: pickAmount(table),
+      filterCol: "",
+      filterValue: "",
+    });
+  }
+
+  function addSecondMetric() {
+    if (metrics.length >= 2) return;
+    const used = new Set(metrics.map((m) => m.table));
+    const table =
+      uploadTables.find((t) => t.name !== grainTable && !used.has(t.name)) ??
+      uploadTables.find((t) => t.name !== grainTable);
+    if (!table) return;
+    setMetrics((prev) => [...prev, defaultMetric(table, grainKey, 1)]);
   }
 
   async function createUploaded() {
@@ -231,21 +317,19 @@ export default function AnyTablesView() {
     const contract: Partial<GeneralContract> = {
       grain_table: grainTable,
       grain_key: grainKey,
-      metrics: [
-        {
-          table: metricTable,
-          key_col: metricKey,
-          amount_col: amountCol,
-          output_col: outputCol,
-          filter_col: filterCol || null,
-          filter_value: filterCol ? filterValue : null,
-          scale: 100,
-        },
-      ],
+      metrics: metrics.map((m) => ({
+        table: m.table,
+        key_col: m.keyCol,
+        amount_col: m.amountCol,
+        output_col: m.outputCol,
+        filter_col: m.filterCol || null,
+        filter_value: m.filterCol ? m.filterValue : null,
+        scale: 100,
+      })),
       passthrough_cols: passthrough,
       detail_tables: uploadTables
         .map((t) => t.name)
-        .filter((n) => n !== grainTable && n !== metricTable),
+        .filter((n) => n !== grainTable && !metrics.some((m) => m.table === n)),
     };
     try {
       const summary = await createGeneralRun(
@@ -285,6 +369,7 @@ export default function AnyTablesView() {
     if (!run || !consent || !sql.trim()) return;
     setRacing(true);
     setError(null);
+    setRaceRecorded(false);
     try {
       setRaceResult(await raceGeneralRepair(run.run_id, sql, true));
       setApplied(false);
@@ -296,15 +381,36 @@ export default function AnyTablesView() {
     }
   }
 
-  function applySql(finalSql: string) {
+  // Zero-call offline replay of the recorded benchmark receipt: no consent
+  // checkbox and no provider call.
+  function replayRecorded() {
+    if (!recordedEntry) return;
+    setError(null);
+    setRaceResult(recordedEntry.race);
+    setRaceRecorded(true);
+    setApplied(false);
+  }
+
+  // Applying verified SQL also re-runs the deterministic oracle check so the
+  // panel immediately shows 0 keys wrong instead of going blank.
+  async function applySql(finalSql: string) {
     setSql(finalSql);
     setApplied(true);
     setActivePreset(null);
-    setCheckResult(null);
+    if (!run) return;
+    setChecking(true);
+    setError(null);
+    try {
+      setCheckResult(await checkGeneralSql(run.run_id, finalSql));
+    } catch (e) {
+      setCheckResult(null);
+      setError(describeError(e));
+    } finally {
+      setChecking(false);
+    }
   }
 
   const gTable = uploadTables.find((t) => t.name === grainTable);
-  const mTable = uploadTables.find((t) => t.name === metricTable);
   const exportHref =
     run && raceResult?.final_sql ? generalExportUrl(run.run_id, raceResult.final_sql) : null;
 
@@ -416,7 +522,11 @@ export default function AnyTablesView() {
               </p>
               <label>
                 Grain table
-                <select aria-label="Grain table" value={grainTable} onChange={(e) => setGrainTable(e.target.value)}>
+                <select
+                  aria-label="Grain table"
+                  value={grainTable}
+                  onChange={(e) => chooseGrainTable(e.target.value)}
+                >
                   {uploadTables.map((t) => (
                     <option key={t.name}>{t.name}</option>
                   ))}
@@ -430,64 +540,103 @@ export default function AnyTablesView() {
                   ))}
                 </select>
               </label>
-              <label>
-                Metric table
-                <select
-                  aria-label="Metric table"
-                  value={metricTable}
-                  onChange={(e) => setMetricTable(e.target.value)}
-                >
-                  {uploadTables
-                    .filter((t) => t.name !== grainTable)
-                    .map((t) => (
-                      <option key={t.name}>{t.name}</option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Metric key column
-                <select aria-label="Metric key column" value={metricKey} onChange={(e) => setMetricKey(e.target.value)}>
-                  {(mTable?.columns ?? []).map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Amount column
-                <select aria-label="Amount column" value={amountCol} onChange={(e) => setAmountCol(e.target.value)}>
-                  {(mTable?.columns ?? []).map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Optional filter column
-                <select aria-label="Filter column" value={filterCol} onChange={(e) => setFilterCol(e.target.value)}>
-                  <option value="">(none)</option>
-                  {(mTable?.columns ?? []).map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              {filterCol && (
-                <label>
-                  Filter value
-                  <input
-                    aria-label="Filter value"
-                    value={filterValue}
-                    onChange={(e) => setFilterValue(e.target.value)}
-                    placeholder="e.g. paid"
-                  />
-                </label>
+              {metrics.map((metric, index) => {
+                const mTable = uploadTables.find((t) => t.name === metric.table);
+                const suffix = index === 0 ? "" : ` (metric ${index + 1})`;
+                return (
+                  <div key={index} className="metric-form">
+                    <label>
+                      {`Metric table${suffix}`}
+                      <select
+                        aria-label={`Metric table${suffix}`}
+                        value={metric.table}
+                        onChange={(e) => chooseMetricTable(index, e.target.value)}
+                      >
+                        {uploadTables
+                          .filter((t) => t.name !== grainTable)
+                          .map((t) => (
+                            <option key={t.name}>{t.name}</option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      {`Metric key column${suffix}`}
+                      <select
+                        aria-label={`Metric key column${suffix}`}
+                        value={metric.keyCol}
+                        onChange={(e) => updateMetric(index, { keyCol: e.target.value })}
+                      >
+                        {(mTable?.columns ?? []).map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {`Amount column${suffix}`}
+                      <select
+                        aria-label={`Amount column${suffix}`}
+                        value={metric.amountCol}
+                        onChange={(e) => updateMetric(index, { amountCol: e.target.value })}
+                      >
+                        {(mTable?.columns ?? []).map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {`Optional filter column${suffix}`}
+                      <select
+                        aria-label={`Filter column${suffix}`}
+                        value={metric.filterCol}
+                        onChange={(e) =>
+                          updateMetric(index, {
+                            filterCol: e.target.value,
+                            filterValue: e.target.value ? metric.filterValue : "",
+                          })
+                        }
+                      >
+                        <option value="">(none)</option>
+                        {(mTable?.columns ?? []).map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {metric.filterCol && (
+                      <label>
+                        {`Filter value${suffix}`}
+                        <input
+                          aria-label={`Filter value${suffix}`}
+                          value={metric.filterValue}
+                          onChange={(e) => updateMetric(index, { filterValue: e.target.value })}
+                          placeholder="e.g. paid"
+                        />
+                      </label>
+                    )}
+                    <label>
+                      {`Output column name${suffix}`}
+                      <input
+                        aria-label={`Output column name${suffix}`}
+                        value={metric.outputCol}
+                        onChange={(e) => updateMetric(index, { outputCol: e.target.value })}
+                      />
+                    </label>
+                    {index === 1 && (
+                      <button
+                        type="button"
+                        className="ghost remove-metric"
+                        onClick={() => setMetrics((prev) => prev.slice(0, 1))}
+                      >
+                        Remove metric 2
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {metrics.length === 1 && uploadTables.length > 2 && (
+                <button type="button" className="secondary add-metric" onClick={addSecondMetric}>
+                  + Add second conserved metric
+                </button>
               )}
-              <label>
-                Output column name
-                <input
-                  aria-label="Output column name"
-                  value={outputCol}
-                  onChange={(e) => setOutputCol(e.target.value)}
-                />
-              </label>
               <fieldset className="passthrough">
                 <legend>Passthrough columns from {grainTable || "grain table"}</legend>
                 {(gTable?.columns ?? [])
@@ -608,14 +757,26 @@ export default function AnyTablesView() {
                   judged by the local oracle.
                 </span>
               </label>
-              <button
-                className="primary race-button"
-                disabled={!consent || racing || checking || !sql.trim()}
-                onClick={() => void runRace()}
-              >
-                {racing ? <Loader2 className="spin" size={15} /> : <Sparkles size={15} />}
-                {racing ? "Racing 4 lanes…" : "Launch 4-lane Fireworks Ultra-Fast race"}
-              </button>
+              <div className="race-buttons">
+                {recordedEntry && (
+                  <button
+                    type="button"
+                    className="secondary replay-recorded"
+                    disabled={racing || checking}
+                    onClick={replayRecorded}
+                  >
+                    <History size={15} /> Replay recorded race (0 calls)
+                  </button>
+                )}
+                <button
+                  className="primary race-button"
+                  disabled={!consent || racing || checking || !sql.trim()}
+                  onClick={() => void runRace()}
+                >
+                  {racing ? <Loader2 className="spin" size={15} /> : <Sparkles size={15} />}
+                  {racing ? "Racing 4 lanes…" : "Launch 4-lane Fireworks Ultra-Fast race"}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -702,20 +863,20 @@ export default function AnyTablesView() {
 
           {raceResult && (
             <section className="panel race-wrap" aria-label="Race result">
-              {raceResult.status !== "verified" && (
+              {!raceRecorded && raceResult.status !== "verified" && (
                 <p className="repair-note" role="status">
                   Live race {RACE_STATUS[raceResult.status] ?? raceResult.status}
-                  {raceResult.note ? ` — ${raceResult.note}` : ""}. The deterministic oracle above
-                  still works.
+                  {raceResult.note ? ` — ${raceResult.note}` : ""}.
                 </p>
               )}
-              {(raceResult.status === "verified" || !showRecorded) && (
+              {(raceResult.status === "verified" || raceRecorded || !showRecorded) && (
                 <RacePanel
                   result={raceResult}
                   originalSql={sql}
                   onApply={applySql}
                   applied={applied}
                   exportHref={exportHref}
+                  recorded={raceRecorded ? { date: RECORDED.generated_at } : undefined}
                 />
               )}
               {showRecorded && recordedEntry && (

@@ -31,6 +31,32 @@ function laneStatus(r: LaneReceipt, result: RaceResult): { label: string; kind: 
 
 export type DiffLine = { type: "same" | "add" | "del"; text: string };
 
+const SQL_BREAKS: [RegExp, string][] = [
+  [/\s+(LEFT\s+JOIN)\b/gi, "\n$1"],
+  [/\s+(RIGHT\s+JOIN)\b/gi, "\n$1"],
+  [/\s+(INNER\s+JOIN)\b/gi, "\n$1"],
+  [/\s+(GROUP\s+BY)\b/gi, "\n$1"],
+  [/\s+(ORDER\s+BY)\b/gi, "\n$1"],
+  [/\s+(UNION\s+ALL)\b/gi, "\n$1"],
+  [/\s+(WITH)\b/gi, "\n$1"],
+  [/\s+(SELECT)\b/gi, "\n$1"],
+  [/\s+(FROM)\b/gi, "\n$1"],
+  [/\s+(WHERE)\b/gi, "\n$1"],
+  [/\s+(HAVING)\b/gi, "\n$1"],
+  [/\s+((?<!LEFT\s)(?<!RIGHT\s)(?<!INNER\s)(?<!OUTER\s)(?<!CROSS\s)JOIN)\b/gi, "\n$1"],
+];
+
+/** Lightly pretty-print a single-line SQL statement on major keywords for
+ * the visual diff ONLY. Multi-line SQL is returned unchanged, and the raw
+ * verified SQL is always what gets applied, executed and exported. */
+export function prettySql(sql: string): string {
+  const trimmed = sql.trim();
+  if (trimmed.includes("\n")) return sql;
+  let out = trimmed;
+  for (const [pattern, replacement] of SQL_BREAKS) out = out.replace(pattern, replacement);
+  return out;
+}
+
 /** Smallest line diff (LCS) between the submitted SQL and the verified SQL. */
 export function diffLines(before: string, after: string): DiffLine[] {
   const a = before.replace(/\r\n/g, "\n").split("\n");
@@ -179,7 +205,7 @@ export default function RacePanel({
             Winning SQL <small>oracle-verified · lane {result.winning_lane}</small>
           </h3>
           <pre className="sql-diff" aria-label="Winning SQL diff">
-            {diffLines(originalSql, result.final_sql).map((line, i) => (
+            {diffLines(prettySql(originalSql), prettySql(result.final_sql)).map((line, i) => (
               <span key={i} className={"diff-" + line.type}>
                 {line.type === "add" ? "+ " : line.type === "del" ? "- " : "  "}
                 {line.text}

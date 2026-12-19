@@ -2938,3 +2938,57 @@ button.sql-miss small {
     align-self: stretch;
   }
 }
+
+/* Any tables upload form: metric rows and race launch buttons */
+.upload-fields .metric-form {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.upload-fields .metric-form > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.upload-fields .add-metric {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.upload-fields .remove-metric {
+  justify-self: start;
+  font-size: 12px;
+  color: var(--red);
+}
+.race-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: stretch;
+}
+.race-buttons .race-button {
+  align-self: auto;
+}
+@media (max-width: 1000px) {
+  .upload-fields .metric-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .upload-fields .metric-form {
+    grid-template-columns: 1fr;
+  }
+  .race-buttons {
+    flex-direction: column;
+  }
+  .race-buttons .race-button,
+  .race-buttons .replay-recorded {
+    width: 100%;
+    justify-content: center;
+  }
+}
