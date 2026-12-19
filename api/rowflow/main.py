@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import advisor, benchmark, engine, exports, reports
+from . import advisor, benchmark, custom_sql, engine, exports, reports
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
 from .ingestion import MAX_FILE_BYTES, ingest, preview_columns, preview_mapping
 from .money import CURRENCIES, DEFAULT_CURRENCY
@@ -26,10 +26,13 @@ from .sample import Sample, analyze_sample
 from .schemas import (
     CompareOut,
     CompareRequest,
+    CustomSqlOut,
+    CustomSqlRequest,
     FilterName,
     MappingPreview,
     OrdersPage,
     RunCreated,
+    SqlPreset,
     StrategyKey,
     TraceOut,
 )
@@ -276,6 +279,25 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
                 elif advisory.plan in unique:
                     advisory.executed = True  # already requested explicitly
     return CompareOut(results=results, advisory=advisory)
+
+
+@app.get("/api/sql-presets", response_model=list[SqlPreset])
+def sql_presets() -> list[SqlPreset]:
+    """Realistic broken analyst queries for the custom SQL tester."""
+    return [SqlPreset(**preset) for preset in custom_sql.PRESETS]
+
+
+@app.post("/api/runs/{run_id}/check-sql", response_model=CustomSqlOut)
+def check_sql(run_id: str, body: CustomSqlRequest) -> CustomSqlOut:
+    """Verify a user-written read-only SELECT against the independent
+    reference. Deterministic and local: no model call, nothing exported."""
+    run = store.get(run_id)
+    if run.blocked == "orphan_children":
+        raise RunBlocked(
+            "Verification is blocked: child rows reference orders that are not in the orders file",
+            reason=run.blocked,
+        )
+    return CustomSqlOut(**custom_sql.check_custom_sql(run, body.sql))
 
 
 @app.get("/api/runs/{run_id}/export")

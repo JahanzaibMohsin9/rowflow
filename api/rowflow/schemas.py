@@ -158,3 +158,40 @@ class CompareRequest(BaseModel):
 class CompareOut(BaseModel):
     results: list[StrategyReport]
     advisory: Any = None
+
+
+class CustomSqlRequest(BaseModel):
+    sql: str = Field(max_length=40_000)
+
+
+class CustomSqlTotals(BaseModel):
+    source_cents: Cents | None
+    reported_cents: Cents
+    difference_cents: Cents
+
+
+class CustomSqlMismatch(BaseModel):
+    order_id: str
+    source_cents: Cents | None
+    reported_cents: Cents | None
+    difference_cents: Cents | None
+    reason: str
+
+
+class CustomSqlOut(BaseModel):
+    label: str
+    columns: list[str]
+    elapsed_ms: float
+    rows_returned: int
+    totals: CustomSqlTotals
+    checks: list[CheckOut]
+    passed: bool
+    mismatch_total: int
+    mismatches: list[CustomSqlMismatch]
+
+
+class SqlPreset(BaseModel):
+    key: str
+    label: str
+    why: str
+    sql: str
