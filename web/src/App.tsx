@@ -92,8 +92,9 @@ export default function App() {
           </div>
           <ol>
             <li>
-              <b>Choose your data.</b> Explore five synthetic orders or import orders, items and
-              payments as CSV files. The target is one payment total per order in BRL.
+              <b>Choose your data.</b> Explore five synthetic orders, try the bundled
+              2,000-order USD dataset, or import orders, items and payments as CSV files. The
+              target is one payment total per order in BRL, USD, EUR or GBP.
             </li>
             <li>
               <b>Follow a payment.</b> Select an order in the ledger. Hover or focus a payment

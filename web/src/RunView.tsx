@@ -24,6 +24,7 @@ import type {
 } from "./types";
 import { centsBig, fmtInt, fmtSigned } from "./format";
 import PaymentFlow from "./PaymentFlow";
+import { CurrencyContext } from "./currency";
 import { Ledger, Overview, Totals } from "./Workspace";
 
 const ALL: StrategyKey[] = ["naive_join", "distinct_amounts", "group_children"];
@@ -277,7 +278,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
           : r
             ? r.passed && !run.blocked
               ? "Matched"
-              : fmtSigned(r.totals.difference_cents)
+              : fmtSigned(r.totals.difference_cents, run.currency)
             : undefined,
       ];
     }),
@@ -326,6 +327,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
     }
   }
   return (
+    <CurrencyContext.Provider value={run.currency}>
     <main className="limit" ref={workspace}>
       <Overview
         counts={run.counts}
@@ -360,7 +362,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
             {issues.map((w) => (
               <p key={w.kind}>{warningText(w)}</p>
             ))}
-            <p>All orders · Sum of recorded payments · BRL</p>
+            <p>All orders · Sum of recorded payments · {run.currency}</p>
           </div>
         </details>
         {run.source.orders_with_equal_payment_amounts > 0 && (
@@ -535,5 +537,6 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
         </>
       )}
     </main>
+    </CurrencyContext.Provider>
   );
 }

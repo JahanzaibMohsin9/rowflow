@@ -1144,6 +1144,53 @@ pre {
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
+.mapped li + li {
+  margin-top: 4px;
+}
+.mapped .map-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mapped span {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.mapped select,
+.currency-pick select {
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.mapped .unset select {
+  border-color: var(--red);
+}
+.mapped li small {
+  color: var(--red);
+  margin-top: 2px;
+}
+.confirm .confirm-line svg.lucide-triangle-alert {
+  color: var(--red);
+}
+.currency-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.intro-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .actions {
   justify-content: flex-end;
 }

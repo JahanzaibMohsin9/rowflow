@@ -16,7 +16,8 @@ import {
   Split,
   X,
 } from "lucide-react";
-import { fmt, fmtInt, fmtSigned } from "./format";
+import { fmtInt } from "./format";
+import { useMoney } from "./currency";
 import type { Cents, OrderSummary, StrategyKey } from "./types";
 
 export const options = [
@@ -101,6 +102,7 @@ export function Totals({
   passed: boolean;
   blocked?: boolean;
 }) {
+  const { fmt, fmtSigned } = useMoney();
   const delta = BigInt(diff),
     total = BigInt(source);
   const pct =
@@ -239,6 +241,7 @@ export function Ledger({
   loading?: boolean;
   sql: string;
 }) {
+  const { fmt, fmtSigned } = useMoney();
   return (
     <section className="panel evidence" aria-label="Evidence">
       <div className="ledger-head">

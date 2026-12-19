@@ -143,8 +143,18 @@ export interface CompareResult {
   advisory: Advisory | null;
 }
 
+export interface MappingIssue {
+  file: string;
+  field: string;
+  problem: "missing" | "ambiguous";
+  candidates: string[];
+}
+
 export interface MappingPreview {
-  mapping: Record<string, Record<string, string>>;
+  // Partial previews leave unresolved fields null and list them in `issues`.
+  mapping: Record<string, Record<string, string | null>>;
+  headers: Record<string, string[]>;
+  issues: MappingIssue[];
 }
 
 export interface ApiError {

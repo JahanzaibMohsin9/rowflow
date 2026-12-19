@@ -1,9 +1,11 @@
 // Three-slot CSV importer. Local processing only; detected column
-// mappings are confirmed BEFORE any analysis runs.
+// mappings (adjustable per field) and the report currency are confirmed
+// BEFORE any analysis runs.
 
 import { useState } from "react";
 import {
   ArrowLeft,
+  FlaskConical,
   CheckCircle2,
   FileSpreadsheet,
   Loader2,
@@ -11,11 +13,29 @@ import {
   SearchCheck,
   TriangleAlert,
 } from "lucide-react";
-import { ApiFailure, createRun, previewMapping, type ApiFailure as Failure } from "./api";
-import type { RunCreated } from "./types";
-import { fmtInt } from "./format";
+import {
+  ApiFailure,
+  createBenchmarkRun,
+  createRun,
+  previewMapping,
+  type ApiFailure as Failure,
+} from "./api";
+import type { MappingIssue, RunCreated } from "./types";
+import { CURRENCIES, currencySymbol, fmtInt } from "./format";
 
 type Slot = "orders" | "items" | "payments";
+type Mapping = Record<string, Record<string, string | null>>;
+
+// Every field mapped, and no column used twice within one file.
+export function mappingProblem(mapping: Mapping): string | null {
+  for (const slot of SLOTS) {
+    const chosen = slot.fields.map((f) => mapping[slot.role]?.[f] ?? null);
+    if (chosen.some((c) => !c)) return `Choose a column for every ${slot.title.toLowerCase()} field.`;
+    if (new Set(chosen).size !== chosen.length)
+      return `Two ${slot.title.toLowerCase()} fields use the same column.`;
+  }
+  return null;
+}
 
 const SLOTS: { role: Slot; title: string; hint: string; fields: string[] }[] = [
   {
@@ -68,9 +88,12 @@ export default function ImportView({
   onDone: (run: RunCreated) => void;
 }) {
   const [picked, setPicked] = useState<Partial<Record<Slot, File>>>({});
-  const [mapping, setMapping] = useState<Record<string, Record<string, string>> | null>(null);
+  const [mapping, setMapping] = useState<Mapping | null>(null);
+  const [headers, setHeaders] = useState<Record<string, string[]>>({});
+  const [issues, setIssues] = useState<MappingIssue[]>([]);
+  const [currency, setCurrency] = useState<string>("BRL");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | "check" | "run">(null);
+  const [busy, setBusy] = useState<null | "check" | "run" | "bench">(null);
   const [drag, setDrag] = useState<Slot | null>(null);
 
   const ready = SLOTS.every((s) => picked[s.role]);
@@ -95,6 +118,8 @@ export default function ImportView({
     try {
       const result = await previewMapping(picked.orders!, picked.items!, picked.payments!);
       setMapping(result.mapping);
+      setHeaders(result.headers);
+      setIssues(result.issues);
     } catch (e) {
       setMapping(null);
       setError(describeError(e));
@@ -103,13 +128,34 @@ export default function ImportView({
     }
   }
 
+  const problem = mapping ? mappingProblem(mapping) : null;
+
+  function pick(role: Slot, field: string, column: string) {
+    setMapping((m) => (m ? { ...m, [role]: { ...m[role], [field]: column || null } } : m));
+  }
+
   async function start() {
-    if (!ready || !mapping) return;
+    if (!ready || !mapping || problem) return;
     setBusy("run");
     setError(null);
     try {
-      const run = await createRun(picked.orders!, picked.items!, picked.payments!);
+      const run = await createRun(picked.orders!, picked.items!, picked.payments!, {
+        mapping: mapping as Record<string, Record<string, string>>,
+        currency,
+      });
       onDone(run);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function benchmark() {
+    setBusy("bench");
+    setError(null);
+    try {
+      onDone(await createBenchmarkRun());
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -124,9 +170,19 @@ export default function ImportView({
           <p className="eyebrow">Local workspace</p>
           <h1>Import CSVs</h1>
         </div>
-        <button className="ghost" disabled={!!busy} onClick={onBack}>
-          <ArrowLeft size={16} /> Back to {onDiscard ? "analysis" : "sample"}
-        </button>
+        <div className="intro-actions">
+          <button className="secondary bench" disabled={!!busy} onClick={benchmark}>
+            {busy === "bench" ? (
+              <Loader2 className="spin" size={16} />
+            ) : (
+              <FlaskConical size={16} />
+            )}
+            {busy === "bench" ? "Generating 2,000 orders…" : "Try 2,000-order USD dataset"}
+          </button>
+          <button className="ghost" disabled={!!busy} onClick={onBack}>
+            <ArrowLeft size={16} /> Back to {onDiscard ? "analysis" : "sample"}
+          </button>
+        </div>
       </div>
       {onDiscard && (
         <div className="notice">
@@ -184,11 +240,37 @@ export default function ImportView({
                 </label>
                 {file && mapping && (
                   <ul className="mapped">
-                    {slot.fields.map((field) => (
-                      <li key={field}>
-                        {field} ← “{mapping[slot.role]?.[field]}”
-                      </li>
-                    ))}
+                    {slot.fields.map((field) => {
+                      const issue = issues.find((i) => i.file === slot.role && i.field === field);
+                      const value = mapping[slot.role]?.[field] ?? "";
+                      return (
+                        <li key={field} className={value ? "" : "unset"}>
+                          <div className="map-row">
+                            <span>{field} ←</span>
+                            <select
+                              aria-label={`${slot.title} ${field} column`}
+                              disabled={busy !== null}
+                              value={value}
+                              onChange={(e) => pick(slot.role, field, e.target.value)}
+                            >
+                              <option value="">Choose column…</option>
+                              {(headers[slot.role] ?? []).map((h) => (
+                                <option key={h} value={h}>
+                                  {h}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {issue && !value && (
+                            <small>
+                              {issue.problem === "ambiguous"
+                                ? `Several columns match: ${issue.candidates.join(", ")}`
+                                : "No matching column detected"}
+                            </small>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -214,14 +296,30 @@ export default function ImportView({
         {mapping && (
           <div className="confirm">
             <div className="confirm-line">
-              <CheckCircle2 size={18} />
+              {problem ? <TriangleAlert size={18} /> : <CheckCircle2 size={18} />}
               <span>
-                Column mapping detected. Confirm the report definition:
-                <b> One row per order · Sum of payment records · BRL</b>
+                {problem ?? (issues.length ? "Columns chosen." : "Column mapping detected.")}{" "}
+                Confirm the report definition:
+                <b> One row per order · Sum of payment records · {currency}</b>
               </span>
             </div>
             <div className="actions">
-              <button className="primary" disabled={busy !== null} onClick={start}>
+              <label className="currency-pick">
+                Currency
+                <select
+                  aria-label="Report currency"
+                  disabled={busy !== null}
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c} ({currencySymbol(c)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="primary" disabled={busy !== null || !!problem} onClick={start}>
                 {busy === "run" ? <Loader2 className="spin" size={16} /> : <Play size={16} />}
                 {busy === "run" ? "Analyzing…" : "Start analysis"}
               </button>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import PaymentFlow from "./PaymentFlow";
+import { CurrencyContext } from "./currency";
 import { Overview, Ledger, Totals } from "./Workspace";
 import type { StrategyKey, TracePlan } from "./types";
 
@@ -74,6 +75,7 @@ export default function SampleView({ data }: { data: Sample }) {
     document.querySelector(".intro")?.scrollIntoView?.({ block: "start" });
   }
   return (
+    <CurrencyContext.Provider value={data.currency}>
     <main className="limit">
       <Overview
         sample
@@ -129,5 +131,6 @@ export default function SampleView({ data }: { data: Sample }) {
         sql={data.queries[plan]}
       />
     </main>
+    </CurrencyContext.Provider>
   );
 }

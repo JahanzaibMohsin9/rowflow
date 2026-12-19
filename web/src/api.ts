@@ -47,24 +47,33 @@ export async function fetchSample<T>(): Promise<T> {
   return unwrap<T>(await fetch("/api/sample"));
 }
 
+// Partial preview: unresolved columns come back null with the headers, so
+// the importer can let the user pick instead of failing.
 export async function previewMapping(
   orders: File,
   items: File,
   payments: File
 ): Promise<MappingPreview> {
-  return unwrap<MappingPreview>(
-    await fetch("/api/runs/preview", { method: "POST", body: files(orders, items, payments) })
-  );
+  const form = files(orders, items, payments);
+  form.append("partial", "true");
+  return unwrap<MappingPreview>(await fetch("/api/runs/preview", { method: "POST", body: form }));
 }
 
 export async function createRun(
   orders: File,
   items: File,
-  payments: File
+  payments: File,
+  options: { mapping?: Record<string, Record<string, string>>; currency?: string } = {}
 ): Promise<RunCreated> {
-  return unwrap<RunCreated>(
-    await fetch("/api/runs", { method: "POST", body: files(orders, items, payments) })
-  );
+  const form = files(orders, items, payments);
+  if (options.mapping) form.append("mapping", JSON.stringify(options.mapping));
+  if (options.currency) form.append("currency", options.currency);
+  return unwrap<RunCreated>(await fetch("/api/runs", { method: "POST", body: form }));
+}
+
+// The bundled, deterministic 2,000-order USD benchmark — no files needed.
+export async function createBenchmarkRun(): Promise<RunCreated> {
+  return unwrap<RunCreated>(await fetch("/api/runs/demo-benchmark", { method: "POST" }));
 }
 
 export async function fetchOrders(

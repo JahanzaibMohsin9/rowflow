@@ -371,3 +371,18 @@ describe("source rows panel lists one payment page at a time", () => {
     expect(screen.getByText(/Payments 5–6 of 6 \(current page\)/)).toBeTruthy();
   });
 });
+
+describe("per-run currency (upgrade 1)", () => {
+  it("formats totals, ledger and trace in the run's currency", async () => {
+    render(<RunView run={{ ...run, currency: "USD" }} onReset={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: /00042/ }));
+    await waitFor(() =>
+      expect(screen.getByText(/Order trace/).textContent).toContain("00042")
+    );
+    // Source total, the ledger's source cell and the trace all use "$".
+    expect(screen.getByText("$703.68")).toBeTruthy();
+    expect(screen.getAllByText("$478.78").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("+$656.78").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/R\$/)).toBeNull();
+  });
+});

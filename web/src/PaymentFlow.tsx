@@ -14,7 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import type { OrderTrace, TracePlan } from "./types";
-import { fmt, fmtInt, formatCents } from "./format";
+import { fmtInt } from "./format";
+import { useMoney } from "./currency";
 import { shortId } from "./Workspace";
 
 type Payment = TracePlan["payment_copies"][number];
@@ -113,6 +114,7 @@ export default function PaymentFlow({
   onUnpin?: () => void;
   children?: ReactNode;
 }) {
+  const { fmt, formatCents } = useMoney();
   const [replay, setReplay] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [locked, setLocked] = useState<number | null>(null);

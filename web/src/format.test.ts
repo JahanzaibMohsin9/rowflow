@@ -25,3 +25,19 @@ describe("exact money formatting", () => {
     expect(fmt(2047072666)).toBe("R$ 20,470,726.66");
   });
 });
+
+describe("per-run currency", () => {
+  it("formats each supported currency with its symbol and exact cents", () => {
+    expect(fmt(47878, "USD")).toBe("$478.78");
+    expect(fmt(-23939, "EUR")).toBe("-€239.39");
+    expect(fmtSigned(115442919, "GBP")).toBe("+£1,154,429.19");
+    expect(fmt("10000000000000001", "USD")).toBe("$100,000,000,000,000.01");
+    expect(fmt(null, "USD")).toBe("Missing");
+  });
+
+  it("keeps BRL as the default and labels unknown codes plainly", () => {
+    expect(fmt(47878)).toBe("R$ 478.78");
+    expect(fmt(47878, "BRL")).toBe("R$ 478.78");
+    expect(fmt(100, "JPY")).toBe("JPY 1.00");
+  });
+});

@@ -44,9 +44,22 @@ The built-in synthetic sample loads immediately with RF-1042 in the order trace:
 
 The sample uses five invented orders. It is not a business export.
 
+## Try the 2,000-order USD benchmark
+
+Choose **Import CSVs**, then **Try 2,000-order USD dataset**. RowFlow generates a deterministic, fully original e-commerce dataset (fixed seed, standard library only, no third-party licence) and analyzes it in about 0.2 s. It contains every shape that breaks a naive join: multi-item fan-out up to 8 lines, equal split payments, gift-card + card splits, orders with no item rows, unpaid orders (NULL, never $0), negative refund records, zero-padded order IDs and extra, reordered columns. The same data is available from `POST /api/runs/demo-benchmark`.
+
+| Benchmark (seed 20261219) | Value |
+|---|---:|
+| Orders · item rows · payment records · joined rows | 2,000 · 3,978 · 2,468 · 5,146 |
+| Source total | $504,704.59 |
+| Original join | +$1,154,429.19 · 954 orders wrong |
+| Distinct amounts | −$28,161.27 · 230 orders wrong |
+| Group by order | $0.00 · passes every check |
+| Orders without items / without payments / with equal payments | 89 / 47 / 230 |
+
 ## Use your own CSVs
 
-Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to confirm the detected columns, then **Start analysis**:
+Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to review the detected columns, pick the report currency (**BRL**, **USD**, **EUR** or **GBP**), then **Start analysis**:
 
 | File | Required fields | Accepted source column names |
 |---|---|---|
@@ -54,9 +67,9 @@ Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **C
 | Items | `order_id`, `item_id` | `order_id`; `order_item_id` or `item_id` |
 | Payments | `order_id`, `payment_id`, `amount` | `order_id`; `payment_sequential` or `payment_id`; `payment_value`, `payment_amount` or `amount` |
 
-Extra columns are accepted and discarded immediately (the Olist dataset exports work as-is). Headers are trimmed and a UTF-8 BOM is tolerated. IDs are preserved literally — leading zeros, case and punctuation survive. Column matching is case-insensitive; zero matches or several matches stop the import with an explicit message before any analysis runs. An explicit mapping can also be supplied to `POST /api/runs` as a JSON `mapping` form field.
+Extra columns are accepted and discarded immediately (the Olist dataset exports work as-is). Headers are trimmed and a UTF-8 BOM is tolerated. IDs are preserved literally — leading zeros, case and punctuation survive. Column matching is case-insensitive. When a field has no match or several matches, the importer shows a dropdown of that file's headers so you choose the column; analysis cannot start until every field is mapped and no column is used twice in one file. The confirmed mapping is sent to `POST /api/runs` as a JSON `mapping` form field (it can also be supplied directly through the API).
 
-The confirmed report definition is fixed: **one row per order · sum of recorded payment records · BRL**. All order statuses are included. This is the total of recorded payment records, not net revenue, recognized revenue or cash received.
+The confirmed report definition is fixed: **one row per order · sum of recorded payment records · the chosen currency** (BRL by default). The currency only changes labels and the export contract; every amount is computed in exact integer cents. All order statuses are included. This is the total of recorded payment records, not net revenue, recognized revenue or cash received.
 
 **Limits and validation**
 
@@ -137,8 +150,9 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | Operation | Purpose |
 |---|---|
 | `GET /api/health`, `GET /api/sample` | Liveness and the synthetic demonstration |
-| `POST /api/runs/preview` | Header-only column-mapping check before analysis |
-| `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency`) → 201 run summary and baseline |
+| `POST /api/runs/preview` | Header-only column-mapping check before analysis; returns each file's `headers`. With `partial=true`, unresolved fields are `null` and listed in `issues` instead of failing |
+| `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency` = `BRL`\|`USD`\|`EUR`\|`GBP`) → 201 run summary and baseline |
+| `POST /api/runs/demo-benchmark` | Create a run from the bundled deterministic 2,000-order USD benchmark |
 | `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, server-side `search` on order IDs, `cursor`, `limit` ≤ 100). `missing` covers orders without item rows **and** orders without payment records; `total` is the filtered count, `mismatch_count` the strategy-wide count |
 | `GET /api/runs/{id}/orders/{key}` | One order trace by opaque key |
 | `POST /api/runs/{id}/compare` | Run and verify strategies (`{"strategies": [...], "advice": false}`) |
@@ -150,7 +164,7 @@ Runs live in memory only, in a bounded store (8 runs, 30-minute idle expiry, 410
 ## Known limits
 
 - Localhost, single worker, no accounts or tenancy; do not expose it as a public upload service.
-- One metric and one currency (BRL); an intentional item-level report needs a different contract.
+- One metric, one currency per run (BRL, USD, EUR or GBP, all with two decimals; no conversion between currencies); an intentional item-level report needs a different contract.
 - The export assertion guards the `reported` view against a broken query; it does not detect tampering with the input tables themselves.
 - `SUM(DISTINCT)` attribution is shown by payment row order; SQL itself does not say which equal payment survives.
 - Expired-run memory covers the most recently expired runs; older IDs return 404.
