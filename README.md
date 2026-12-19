@@ -1,5 +1,7 @@
 # RowFlow
 
+**Judging?** Start with [JUDGE.md](JUDGE.md) — the 2-minute walkthrough and measured figures.
+
 RowFlow shows how joining order items to payments can silently change a report, traces the difference to individual orders, compares SQL repairs, and exports a corrected query with checks that catch the same mistake tomorrow.
 
 It runs entirely on your machine: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required and the deterministic path makes no model calls.
@@ -31,6 +33,25 @@ npm run dev
 ```
 
 Open [RowFlow](http://127.0.0.1:5173). Vite proxies `/api` to the local backend. On Windows PowerShell, use `npm.cmd` if execution policy blocks `npm.ps1`. The API schema is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+
+## Run in one container
+
+```sh
+docker build -t rowflow .
+docker run --rm -p 8000:8000 rowflow     # open http://127.0.0.1:8000
+```
+
+FastAPI serves the built frontend and the API from one process (`/api/*` takes priority; other paths fall back to `index.html`). The image runs as a non-root user, contains no secrets or data (see `.dockerignore`), and starts in **public-demo mode** (`ROWFLOW_PUBLIC_DEMO=1`):
+
+| Setting | Local (default) | Public demo |
+|---|---:|---:|
+| Upload size per file | 25 MiB | 2 MiB |
+| Rows per table | 250,000 | 20,000 |
+| Expanded naive-join rows | 2,000,000 | 200,000 |
+| Concurrent runs · idle expiry | 8 · 30 min | 24 · 10 min |
+| Optional model advisor | consent-gated | off (no paid calls possible) |
+
+Oversized uploads are refused from their `Content-Length` before the body is parsed. The sample, the 2,000-order benchmark, the custom SQL tester and export all work in public-demo mode, and the UI states that uploads are processed in server memory and never stored. Use `-e ROWFLOW_PUBLIC_DEMO=0` for local-size limits. The container honours `PORT`. Runs live in process memory, so deploy it as **one instance with one worker** on a host that keeps the process running between requests; `GET /api/config` reports the active mode and limits.
 
 ## Try an order
 
@@ -191,6 +212,7 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | Operation | Purpose |
 |---|---|
 | `GET /api/health`, `GET /api/sample` | Liveness and the synthetic demonstration |
+| `GET /api/config` | Deployment mode and upload limits (no secrets) |
 | `POST /api/runs/preview` | Header-only column-mapping check before analysis; returns each file's `headers`. With `partial=true`, unresolved fields are `null` and listed in `issues` instead of failing |
 | `POST /api/runs` | Multipart upload (`orders`, `items`, `payments`, optional `mapping`, `metric`, `currency` = `BRL`\|`USD`\|`EUR`\|`GBP`) → 201 run summary and baseline |
 | `GET /api/sql-presets` | The four broken example queries for the custom SQL tester |
@@ -206,7 +228,7 @@ Runs live in memory only, in a bounded store (8 runs, 30-minute idle expiry, 410
 
 ## Known limits
 
-- Localhost, single worker, no accounts or tenancy; do not expose it as a public upload service.
+- Single process and worker, no accounts or tenancy; runs live in memory and are lost on restart. Expose it publicly only in public-demo mode, as one instance.
 - One metric, one currency per run (BRL, USD, EUR or GBP, all with two decimals; no conversion between currencies); an intentional item-level report needs a different contract.
 - The export assertion guards the `reported` view against a broken query; it does not detect tampering with the input tables themselves.
 - `SUM(DISTINCT)` attribution is shown by payment row order; SQL itself does not say which equal payment survives.

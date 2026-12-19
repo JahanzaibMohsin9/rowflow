@@ -1,0 +1,26 @@
+# Never send private material, data, secrets or local builds to the image.
+.git
+.internal
+.private
+research
+data
+demo
+exports
+.claude
+CLAUDE.local.md
+.env
+.env.*
+*.pem
+*.key
+*.zip
+*.csv
+*.duckdb*
+*.log
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+web/dist
+.vscode
+.idea
