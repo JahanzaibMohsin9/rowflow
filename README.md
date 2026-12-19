@@ -4,6 +4,12 @@ RowFlow shows how joining order items to payments can silently change a report, 
 
 It runs entirely on your machine: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required and the deterministic path makes no model calls.
 
+| Original join: two R$239.39 payments counted once per item | Distinct amounts: the second equal payment is dropped |
+|---|---|
+| ![Original join on synthetic order RF-1042 reports R$957.56 against a R$478.78 source](docs/sample-original-join.png) | ![Distinct amounts on synthetic order RF-1042 reports R$239.39 against a R$478.78 source](docs/sample-distinct-amounts.png) |
+
+<sub>Screenshots use the built-in synthetic sample (invented orders), not real data.</sub>
+
 ## Run locally
 
 Use Python 3.12, uv, Node.js 24 and npm. Run each block from the repository root in a separate terminal.
@@ -28,7 +34,7 @@ Open [RowFlow](http://127.0.0.1:5173). Vite proxies `/api` to the local backend.
 
 ## Try an order
 
-The built-in synthetic sample loads immediately. Select RF-1042: it contains two items and two different payments of R$239.39 each.
+The built-in synthetic sample loads immediately with RF-1042 in the order trace: it contains two items and two different payments of R$239.39 each. Switch between **Original join**, **Distinct amounts** and **Group by order** at the top right.
 
 | Strategy | Payment total | Why |
 |---|---:|---|
@@ -40,7 +46,7 @@ The sample uses five invented orders. It is not a business export.
 
 ## Use your own CSVs
 
-Choose **Use my CSVs** and supply three UTF-8 CSV files with header rows:
+Choose **Import CSVs**, supply three UTF-8 CSV files with header rows, press **Check files** to confirm the detected columns, then **Start analysis**:
 
 | File | Required fields | Accepted source column names |
 |---|---|---|
@@ -86,9 +92,9 @@ Strategies compared:
 
 ## Export
 
-Export unlocks only when the selected strategy passes every check on the current input. The bundle is a zip with fixed names:
+**Export verified bundle** unlocks only when the selected strategy passes every check on the current input. The bundle is a zip with fixed names:
 
-- `repaired.sql` — input table schema, a runnable load example using the column names detected in this import (IDs read as `VARCHAR` so leading zeros survive, amounts converted exactly to integer cents), the exact executed strategy query as a view named `reported`, and replay notes;
+- `repaired.sql` — input table schema, a runnable load example using the column names detected in this import (every column read as text with `all_varchar = true` and only the mapped columns projected by name, so extra or reordered columns are fine and leading zeros survive; amounts converted exactly via `DECIMAL(18, 2)` to integer cents), the exact executed strategy query as a view named `reported`, and replay notes;
 - `assert_conservation.sql` — returns **zero rows** only when the `reported` view is correct: exactly one row per source order, each order's total equal to the sum of its raw payment records (missing payments stay NULL, never zero), and matching payment counts. The expectation is computed from `orders LEFT JOIN payments`, so a broken, duplicated or truncated report — including a dropped order with no payments — fails and names the order and the reason. An empty report or empty input also fails instead of passing vacuously;
 - `reconciliation_report.json` — contract, input counts and mapping, warnings, strategy, timings, every check and its sample IDs, affected-order count, replay steps, version;
 - `affected_orders.csv` — one line per order whose total was wrong in the original naive report, with the source, original and repaired totals. Written with RFC-4180 quoting (commas, quotes and newlines inside IDs stay in one field) and formula-neutralized for spreadsheets.
@@ -97,13 +103,14 @@ Replay in a fresh DuckDB:
 
 ```sql
 .read repaired.sql
--- load your CSVs into orders / items / payments (example INSERTs are in repaired.sql)
+-- uncomment the example INSERTs in repaired.sql and run them from the folder
+-- holding orders.csv / items.csv / payments.csv
 .read assert_conservation.sql   -- zero rows = reconciled
 ```
 
 ## Optional Nexus Auto advice
 
-The advisor is off unless you tick the consent checkbox (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose `group_children`, `distinct_amounts` or `ask_user` (a request for clarification that executes nothing) — never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy; the response distinguishes a recommendation, an executed strategy and a clarification request. The per-run call quota is reserved before the provider request, so simultaneous requests cannot overspend. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.
+The advisor is off unless you tick **Ask Nexus on compare** before **Compare all strategies** (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose `group_children`, `distinct_amounts` or `ask_user` (a request for clarification that executes nothing) — never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy; the response distinguishes a recommendation, an executed strategy and a clarification request. The per-run call quota is reserved before the provider request, so simultaneous requests cannot overspend. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.
 
 ## Evaluation
 
@@ -119,7 +126,7 @@ The command reports the input profile, hardware, dependency versions, cold inges
 **Measured on this machine** (Windows 11, 14 CPUs, Python 3.12.10, DuckDB 1.5.6, RowFlow 0.2.0), reproduced by the shipping code:
 
 | Input | Orders | Item rows | Payment records | Joined rows | Source total | Naive join | Distinct amounts | Group by order |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Bundled `basic` fixture | 5 | 7 | 6 | 11 | R$703.68 | +R$656.78 · 2 orders wrong | −R$239.39 · 1 order wrong | R$0.00 · passes |
 | [Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) sample | 99,441 | 112,650 | 103,886 | 118,434 | R$16,008,872.12 | +R$4,461,854.54 · 9,802 orders wrong | −R$17,869.28 · 282 orders wrong | R$0.00 · passes |
 

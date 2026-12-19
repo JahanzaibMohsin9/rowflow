@@ -8,7 +8,7 @@ import zipfile
 import duckdb
 from conftest import fx, post_run
 
-from rowflow import engine
+from rowflow import engine, exports
 from rowflow.ingestion import ingest
 
 
@@ -108,10 +108,12 @@ def test_export_contains_the_four_artifacts(client):
     assert "CREATE TABLE IF NOT EXISTS orders" in repaired
     assert "CREATE VIEW reported AS" in repaired
     assert "GROUP BY order_id" in repaired
-    # The replay example uses this import's detected column names and
-    # keeps IDs as text.
-    assert '"payment_value": \'DECIMAL\'' in repaired
-    assert '"order_id": \'VARCHAR\'' in repaired
+    # The replay example uses this import's detected column names, reads
+    # every column as text and converts the amount exactly.
+    assert "all_varchar = true" in repaired
+    assert "columns = {" not in repaired
+    assert 'CAST(CAST("payment_value" AS DECIMAL(18, 2)) * 100 AS BIGINT)' in repaired
+    assert '"order_item_id"' in repaired
     affected = bundle.read("affected_orders.csv").decode()
     lines = affected.strip().splitlines()
     assert lines[0].startswith("order_id,items,payments,source_cents")
@@ -304,6 +306,140 @@ def test_clean_run_export_has_no_affected_orders(client):
             "repaired_report_cents"
         )
     ]
+
+
+def generated_load_statements(repaired: str) -> list[str]:
+    """The ACTUAL commented load example from repaired.sql, uncommented and
+    split into statements — nothing is rewritten or re-derived."""
+    lines = repaired.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("-- Example load"))
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("--"):
+            break
+        if line.startswith(exports.LOAD_EXAMPLE_PREFIX):
+            body.append(line[len(exports.LOAD_EXAMPLE_PREFIX) :])
+    statements = [s.strip() for s in "\n".join(body).split(";") if s.strip()]
+    assert [s.split()[2] for s in statements] == ["orders", "items", "payments"]
+    return statements
+
+
+def replay_from_csv_files(bundle, folder, monkeypatch):
+    """Fresh DuckDB: repaired.sql, then the generated load lines executed
+    against the CSV files in `folder` (relative paths, as documented)."""
+    monkeypatch.chdir(folder)
+    db = duckdb.connect(":memory:")
+    db.execute(bundle.read("repaired.sql").decode())
+    for statement in generated_load_statements(bundle.read("repaired.sql").decode()):
+        db.execute(statement)
+    return db, bundle.read("assert_conservation.sql").decode()
+
+
+# Extra columns, headers in a different order per file, leading-zero IDs,
+# equal payments on one order and an order with no payment records.
+MESSY_ORDERS = [
+    ["order_status", "order_id", "customer_id"],
+    ["delivered", "00042", "c-1"],
+    ["shipped", "007", "c-2"],
+    ["canceled", "0100", "c-3"],
+]
+MESSY_ITEMS = [
+    ["price", "order_item_id", "seller_id", "order_id"],
+    ["10.00", "01", "s-1", "00042"],
+    ["10.00", "02", "s-1", "00042"],
+    ["5.50", "1", "s-2", "007"],
+    ["5.50", "2", "s-2", "007"],
+    ["5.50", "3", "s-2", "007"],
+]
+MESSY_PAYMENTS = [
+    ["payment_value", "payment_type", "order_id", "payment_sequential"],
+    ["239.39", "credit_card", "00042", "1"],
+    ["239.39", "voucher", "00042", "2"],
+    ["0.10", "boleto", "007", "001"],
+    ["12345678.99", "credit_card", "007", "2"],
+]
+
+
+def write_messy_csvs(folder):
+    (folder / "orders.csv").write_bytes(build_csv(MESSY_ORDERS))
+    (folder / "items.csv").write_bytes(build_csv(MESSY_ITEMS))
+    (folder / "payments.csv").write_bytes(build_csv(MESSY_PAYMENTS))
+
+
+def test_generated_load_example_replays_on_messy_csvs(client, tmp_path, monkeypatch):
+    write_messy_csvs(tmp_path)
+    response = client.post(
+        "/api/runs",
+        files={
+            name: (f"{name}.csv", (tmp_path / f"{name}.csv").read_bytes(), "text/csv")
+            for name in ("orders", "items", "payments")
+        },
+    )
+    assert response.status_code == 201, response.text
+    run_id = response.json()["run_id"]
+    compare(client, run_id, ["group_children"])
+    bundle = open_zip(export(client, run_id, "group_children"))
+
+    db, assertion = replay_from_csv_files(bundle, tmp_path, monkeypatch)
+    try:
+        # Loaded exactly: text IDs keep leading zeros, cents are exact.
+        assert db.execute("SELECT order_id FROM orders ORDER BY 1").fetchall() == [
+            ("00042",), ("007",), ("0100",)
+        ]
+        assert db.execute(
+            "SELECT order_id, payment_id, cents FROM payments ORDER BY 1, 2"
+        ).fetchall() == [
+            ("00042", "1", 23939),
+            ("00042", "2", 23939),
+            ("007", "001", 10),
+            ("007", "2", 1234567899),
+        ]
+        assert db.execute("SELECT count(*) FROM items").fetchone() == (5,)
+        # Per-order totals from the replay match the run's reported source.
+        assert db.execute(
+            "SELECT order_id, paid_cents FROM reported ORDER BY 1"
+        ).fetchall() == [("00042", 47878), ("007", 1234567909), ("0100", None)]
+        assert db.execute(assertion).fetchall() == []
+
+        # Breaking one source row must make the assertion name that order.
+        db.execute(
+            "UPDATE payments SET cents = cents + 1"
+            " WHERE order_id = '007' AND payment_id = '001'"
+        )
+        db.execute("DROP VIEW reported")
+        db.execute(
+            "CREATE VIEW reported AS SELECT * FROM (VALUES"
+            " ('00042', 47878, 2), ('007', 1234567909, 2), ('0100', NULL, 0))"
+            " AS t(order_id, paid_cents, payment_count)"
+        )
+        failures = dict(db.execute(assertion).fetchall())
+        assert failures == {"007": "payment total differs from the source records"}
+    finally:
+        db.close()
+
+
+def test_generated_load_example_replays_on_bundled_basic_fixture(
+    client, tmp_path, monkeypatch
+):
+    # basic has a BOM, a padded header, extra columns and a leading-zero ID.
+    for name in ("orders", "items", "payments"):
+        (tmp_path / f"{name}.csv").write_bytes(fx(f"basic_{name}.csv"))
+    run = create(client)
+    compare(client, run["run_id"], ["group_children"])
+    bundle = open_zip(export(client, run["run_id"], "group_children"))
+    db, assertion = replay_from_csv_files(bundle, tmp_path, monkeypatch)
+    try:
+        assert db.execute("SELECT count(*) FROM orders").fetchone() == (5,)
+        assert db.execute(assertion).fetchall() == []
+        # Dropping one report row must fail on that order.
+        db.execute("CREATE TEMP TABLE keep AS SELECT * FROM reported")
+        db.execute("DROP VIEW reported")
+        db.execute("CREATE VIEW reported AS SELECT * FROM keep WHERE order_id <> '00042'")
+        assert dict(db.execute(assertion).fetchall()) == {
+            "00042": "order missing from the report"
+        }
+    finally:
+        db.close()
 
 
 def build_csv(rows: list[list[str]]) -> bytes:

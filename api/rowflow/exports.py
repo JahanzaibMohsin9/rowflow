@@ -39,27 +39,39 @@ def _ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+LOAD_EXAMPLE_PREFIX = "--   "
+
+
 def _load_example(mapping: dict[str, dict[str, str]]) -> str:
     """A runnable load example using THIS import's detected column names.
-    IDs stay text (leading zeros survive) and amounts convert exactly."""
+    Every column is read as text and the mapped ones are projected by name,
+    so extra or reordered columns are fine and leading zeros survive. The
+    validated amount converts exactly via DECIMAL(18, 2) to integer cents.
+    Each statement line starts with LOAD_EXAMPLE_PREFIX so it can be
+    uncommented (and is executed verbatim by the replay test)."""
     orders = mapping["orders"]
     items = mapping["items"]
     payments = mapping["payments"]
-    return f"""-- Example load into a fresh DuckDB using the column names detected in
--- THIS import (yours may differ; IDs stay text so leading zeros survive,
--- amounts must have at most two decimals and convert exactly to cents):
---   INSERT INTO orders SELECT {_ident(orders['order_id'])}
---     FROM read_csv('orders.csv', header = true,
---       columns = {{ {_ident(orders['order_id'])}: 'VARCHAR' }});
---   INSERT INTO items SELECT {_ident(items['order_id'])}, {_ident(items['item_id'])}
---     FROM read_csv('items.csv', header = true,
---       columns = {{ {_ident(items['order_id'])}: 'VARCHAR', {_ident(items['item_id'])}: 'VARCHAR' }});
---   INSERT INTO payments
---     SELECT {_ident(payments['order_id'])}, {_ident(payments['payment_id'])},
---       CAST(round({_ident(payments['amount'])} * 100) AS BIGINT)
---     FROM read_csv('payments.csv', header = true,
---       columns = {{ {_ident(payments['order_id'])}: 'VARCHAR', {_ident(payments['payment_id'])}: 'VARCHAR', {_ident(payments['amount'])}: 'DECIMAL' }});
-"""
+    p = LOAD_EXAMPLE_PREFIX
+    amount = _ident(payments["amount"])
+    return (
+        "-- Example load into a fresh DuckDB using the column names detected in\n"
+        "-- THIS import (yours may differ). Run from the folder holding your\n"
+        "-- CSVs, renamed orders.csv / items.csv / payments.csv. All columns are\n"
+        "-- read as text and only the mapped ones are used, so extra or\n"
+        "-- reordered columns are fine and leading zeros survive; amounts must\n"
+        "-- have at most two decimals and convert exactly to cents:\n"
+        f"{p}INSERT INTO orders (order_id)\n"
+        f"{p}  SELECT {_ident(orders['order_id'])}\n"
+        f"{p}  FROM read_csv('orders.csv', header = true, all_varchar = true);\n"
+        f"{p}INSERT INTO items (order_id, item_id)\n"
+        f"{p}  SELECT {_ident(items['order_id'])}, {_ident(items['item_id'])}\n"
+        f"{p}  FROM read_csv('items.csv', header = true, all_varchar = true);\n"
+        f"{p}INSERT INTO payments (order_id, payment_id, cents)\n"
+        f"{p}  SELECT {_ident(payments['order_id'])}, {_ident(payments['payment_id'])},\n"
+        f"{p}    CAST(CAST({amount} AS DECIMAL(18, 2)) * 100 AS BIGINT)\n"
+        f"{p}  FROM read_csv('payments.csv', header = true, all_varchar = true);\n"
+    )
 
 
 INPUT_SCHEMA = """-- Input tables (load your own CSVs; column order does not matter,

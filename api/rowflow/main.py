@@ -207,19 +207,19 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
     )
     advisory = None
     if body.advice:
+        # Check the quota, check the key and reserve the call in ONE critical
+        # section, before awaiting the provider, so concurrent requests can
+        # never both pass the check and spend the last call.
         with run.lock:
-            quota_left = run.advice_calls < advisor.PER_RUN_LIMIT
-        if not quota_left:
-            advisory = advisor.Advisory(
-                status="rate_limited", note="Advice limit reached for this run"
-            )
-        elif advisor.load_api_key() is None:
-            advisory = advisor.Advisory(status="unavailable")
-        else:
-            # Reserve the quota BEFORE awaiting the provider, so two
-            # simultaneous requests cannot both spend the last call.
-            with run.lock:
+            if run.advice_calls >= advisor.PER_RUN_LIMIT:
+                advisory = advisor.Advisory(
+                    status="rate_limited", note="Advice limit reached for this run"
+                )
+            elif advisor.load_api_key() is None:
+                advisory = advisor.Advisory(status="unavailable")
+            else:
                 run.advice_calls += 1
+        if advisory is None:
             advisory = await advisor.request_advice(run.reference)
             if advisory.status == "ok":
                 if advisory.plan == "ask_user":
