@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+// Stage 2: the "Any tables & SQL race" workspace.
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "./api";
+import AnyTablesView from "./AnyTablesView";
+import type {
+  GeneralCheckResult,
+  GeneralDomain,
+  GeneralRunSummary,
+  RaceResult,
+} from "./types";
+
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchGeneralPresets: vi.fn(),
+  createGeneralPresetRun: vi.fn(),
+  createGeneralRun: vi.fn(),
+  checkGeneralSql: vi.fn(),
+  raceGeneralRepair: vi.fn(),
+}));
+
+vi.mock("./recordedRace.json", () => ({
+  default: {
+    generated_at: "2026-12-19T21:00:00Z",
+    source: "recorded_replay",
+    presets: {
+      saas_arr: {
+        saas_where_on_left_join: {
+          initial_mismatch_count: 409,
+          race: {
+            status: "verified",
+            note: "Recorded replay from the measured 4-lane race benchmark",
+            final_sql: "SELECT recorded_fix FROM accounts",
+            winning_lane: 4,
+            winning_round: 1,
+            rounds: [
+              {
+                round: 1, lane: 4, strategy: "Derived-Table / Correlated Subquery Specialist",
+                model: "recorded-model", requested_model: "auto", served_model: "recorded-model",
+                elapsed_ms: 1655, verify_ms: 12, passed: true, mismatch_count: 0,
+                failed_checks: [], sql: "SELECT recorded_fix FROM accounts", error: null,
+              },
+            ],
+            wall_ms: 1902,
+            sum_lane_ms: 5900,
+            first_pass_ms: 1655,
+            model: "recorded-model",
+          },
+        },
+      },
+    },
+  },
+}));
+
+const { fetchGeneralPresets, createGeneralPresetRun, createGeneralRun, checkGeneralSql, raceGeneralRepair } =
+  vi.mocked(api);
+
+const contract = {
+  grain_table: "accounts",
+  grain_key: "account_id",
+  metrics: [
+    {
+      table: "invoices", key_col: "account_id", amount_col: "amount_usd",
+      output_col: "paid_invoice_cents", filter_col: "status", filter_value: "paid", scale: 100,
+    },
+  ],
+  passthrough_cols: ["tier"],
+  detail_tables: ["seats"],
+};
+
+const presetSql = "SELECT a.account_id, a.tier, i.total AS paid_invoice_cents FROM accounts a LEFT JOIN invoices i ON 1=0";
+
+const domains: GeneralDomain[] = [
+  {
+    key: "saas_arr", label: "SaaS B2B billing", description: "accounts + seats + invoices + credits",
+    tables: [{ name: "accounts", rows: 600 }, { name: "seats", rows: 1931 }, { name: "invoices", rows: 1466 }, { name: "credits", rows: 720 }],
+    contract,
+    presets: [{ key: "saas_where_on_left_join", label: "WHERE on the LEFT JOINed invoices drops unpaid accounts", why: "outer WHERE drops unpaid accounts", sql: presetSql }],
+  },
+  {
+    key: "ad_roas", label: "Marketing attribution", description: "campaigns + creatives + ad_spend + conversions",
+    tables: [], contract: { ...contract, grain_table: "campaigns" }, presets: [],
+  },
+  {
+    key: "health_claims", label: "Healthcare claims", description: "patients + encounters + procedures + claims",
+    tables: [], contract: { ...contract, grain_table: "patients" }, presets: [],
+  },
+];
+
+const runSummary: GeneralRunSummary = {
+  run_id: "grun-1",
+  contract,
+  tables: [
+    { name: "accounts", rows: 600, columns: ["account_id", "tier", "region"] },
+    { name: "invoices", rows: 1466, columns: ["account_id", "invoice_id", "amount_usd", "status"] },
+  ],
+  oracle: {
+    grain_key: "account_id", keys: 600,
+    tables: { accounts: 600, seats: 1931, invoices: 1466, credits: 720 },
+    global_totals: { paid_invoice_cents: 84460601 },
+    null_keys: { paid_invoice_cents: 134 }, fanout_rows: 6916, max_fanout: 48, orphan_rows: {},
+  },
+  preset: "saas_arr",
+  presets: domains[0].presets,
+};
+
+const failingCheck: GeneralCheckResult = {
+  label: "General SQL", grain_key: "account_id", columns: ["account_id", "tier", "paid_invoice_cents"],
+  elapsed_ms: 21.4, rows_returned: 411,
+  checks: [
+    { name: "key_set", label: "Result contains exactly the account_id keys of accounts", passed: false, mismatch_count: 189, sample_ids: ["000017"] },
+    { name: "metric_per_key:paid_invoice_cents", label: "paid_invoice_cents per account_id matches the independent total", passed: false, mismatch_count: 409, sample_ids: ["000001"] },
+    { name: "passthrough_columns", label: "Passthrough columns match the grain table for every key", passed: true, mismatch_count: 0, sample_ids: [] },
+  ],
+  passed: false,
+  mismatch_total: 409,
+  mismatches: [
+    {
+      grain_key: "000017", result_rows: 0, reason: "grain key missing from the result",
+      metrics: { paid_invoice_cents: { expected: 47878, got: null, difference: null } },
+      passthrough: { tier: { expected: "growth", got: null } },
+    },
+  ],
+  totals: {
+    paid_invoice_cents: { expected: 84460601, reported: 123405009, difference: 38944408 },
+  },
+};
+
+const raceVerified: RaceResult = {
+  status: "verified",
+  note: "Lane 4 (Derived-Table / Correlated Subquery Specialist) verified by the oracle in round 1",
+  final_sql: "SELECT a.account_id, a.tier, inv.v AS paid_invoice_cents FROM accounts a LEFT JOIN inv ON inv.account_id = a.account_id",
+  winning_lane: 4, winning_round: 1,
+  rounds: [
+    { round: 1, lane: 1, strategy: "CTE Pre-Aggregation Specialist", model: "deepseek-v4p1-flash-1214-ultrafast", requested_model: "deepseek-v4p1-flash-1214-ultrafast", served_model: "deepseek-v4p1-flash-1214-ultrafast", elapsed_ms: 1687, verify_ms: 0, passed: false, mismatch_count: null, failed_checks: [], sql: null, error: "invalid" },
+    { round: 1, lane: 2, strategy: "Filter & NULL-Preservation Specialist", model: "glm-5p3", requested_model: "glm-5p3", served_model: "glm-5p3", elapsed_ms: 1444, verify_ms: 18, passed: false, mismatch_count: 235, failed_checks: ["metric_per_key:paid_invoice_cents"], sql: "SELECT broken FROM accounts", error: null },
+    { round: 1, lane: 3, strategy: "Minimal-Diff Surgical Rewrite", model: "deepseek-v4p1-flash-1214-ultrafast", requested_model: "deepseek-v4p1-flash-1214-ultrafast", served_model: "deepseek-v4p1-flash-1214-ultrafast", elapsed_ms: 1702, verify_ms: 15, passed: false, mismatch_count: 12, failed_checks: ["passthrough_columns"], sql: "DROP TABLE accounts", error: null },
+    { round: 1, lane: 4, strategy: "Derived-Table / Correlated Subquery Specialist", model: "served-auto", requested_model: "auto", served_model: "served-auto", elapsed_ms: 1591, verify_ms: 20, passed: true, mismatch_count: 0, failed_checks: [], sql: "SELECT a.account_id, a.tier, inv.v AS paid_invoice_cents FROM accounts a LEFT JOIN inv ON inv.account_id = a.account_id", error: null },
+  ],
+  wall_ms: 1902, sum_lane_ms: 6424, first_pass_ms: 1591, round1_passed_lanes: 1, model: "served-auto",
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fetchGeneralPresets.mockResolvedValue(domains);
+  createGeneralPresetRun.mockResolvedValue(runSummary);
+  checkGeneralSql.mockResolvedValue(failingCheck);
+  raceGeneralRepair.mockResolvedValue(raceVerified);
+});
+
+afterEach(cleanup);
+
+async function openSaas() {
+  render(<AnyTablesView />);
+  fireEvent.click(await screen.findByRole("button", { name: /SaaS B2B ARR/ }));
+  await waitFor(() => expect(createGeneralPresetRun).toHaveBeenCalledWith("saas_arr"));
+  await screen.findByLabelText("General SQL");
+}
+
+describe("any-table workspace", () => {
+  it("loads the three domains and a preset run in one click", async () => {
+    await openSaas();
+    expect(screen.getByRole("button", { name: /Marketing ROAS/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Healthcare Claims/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Upload any 2–4 CSVs/ })).toBeTruthy();
+    expect((screen.getByLabelText("General SQL") as HTMLTextAreaElement).value).toBe(presetSql);
+    expect(screen.getByText("600 grain keys")).toBeTruthy();
+    expect(screen.getByText(/Independent pre-join oracle/)).toBeTruthy();
+  });
+
+  it("runs the deterministic oracle check and lists the worst broken keys", async () => {
+    await openSaas();
+    fireEvent.click(screen.getByRole("button", { name: /Run oracle check/ }));
+    await waitFor(() => expect(checkGeneralSql).toHaveBeenCalledWith("grun-1", presetSql));
+    expect(await screen.findByText(/409 keys wrong/)).toBeTruthy();
+    expect(screen.getByText(/000017/)).toBeTruthy();
+    expect(screen.getByText(/grain key missing from the result/)).toBeTruthy();
+    expect(screen.getByText(/drift \+389,444.08/)).toBeTruthy();
+    expect(raceGeneralRepair).not.toHaveBeenCalled(); // check is local and free
+  });
+
+  it("renders all four lanes side by side, the winner, speedup, apply and export", async () => {
+    await openSaos();
+  });
+
+  async function openSaos() {
+    await openSaas();
+    const button = screen.getByRole("button", { name: /Launch 4-lane Fireworks Ultra-Fast race/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Send this SQL/ }));
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(raceGeneralRepair).toHaveBeenCalledWith("grun-1", presetSql, true)
+    );
+    expect(await screen.findByText(/Lane 4 wins · oracle-verified in round 1/)).toBeTruthy();
+    const panel = screen.getByRole("region", { name: "4-lane repair race" });
+    // four lane cards, each with its own strategy and status
+    expect(within(panel).getByText("Lane 1")).toBeTruthy();
+    expect(within(panel).getByText("Lane 4")).toBeTruthy();
+    expect(within(panel).getByText("WINNER")).toBeTruthy();
+    expect(within(panel).getAllByText("REJECTED BY ORACLE").length).toBe(2);
+    expect(within(panel).getByText("NO USABLE SQL")).toBeTruthy();
+    expect(within(panel).getByText("CTE Pre-Aggregation Specialist")).toBeTruthy();
+    expect(within(panel).getAllByText("served-auto").length).toBeGreaterThan(0);
+    expect(within(panel).getByText(/faster than sequential/)).toBeTruthy();
+    expect(within(panel).getAllByText(/1,591 ms/).length).toBeGreaterThan(0);
+    // winning SQL diff marks the removed original line and the added fix
+    const diff = within(panel).getByLabelText("Winning SQL diff");
+    expect(diff.textContent).toContain("- ");
+    expect(diff.textContent).toContain("+ ");
+
+    // Export link carries the verified SQL to the export route
+    const exportLink = within(panel).getByRole("link", { name: /Export verified bundle/ });
+    expect(exportLink.getAttribute("href")).toContain("/api/general/runs/grun-1/export?sql=");
+
+    // Apply verified SQL replaces the editor contents
+    fireEvent.click(within(panel).getByRole("button", { name: /Apply verified SQL/ }));
+    expect((screen.getByLabelText("General SQL") as HTMLTextAreaElement).value).toBe(
+      raceVerified.final_sql
+    );
+    expect(within(panel).getByRole("button", { name: /Applied to editor/ })).toBeTruthy();
+  }
+
+  it("falls back to a clearly labelled recorded replay when the race is unavailable", async () => {
+    raceGeneralRepair.mockResolvedValue({
+      status: "unavailable",
+      note: "No Fireworks API key configured; the deterministic oracle still works",
+      final_sql: null, winning_lane: null, winning_round: null, rounds: [],
+      wall_ms: 0, sum_lane_ms: 0, model: null,
+    });
+    await openSaas();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Send this SQL/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Launch 4-lane Fireworks Ultra-Fast race/ }));
+    expect(await screen.findByText(/Live race advisor unavailable/)).toBeTruthy();
+    expect(
+      screen.getByText(/Recorded replay — measured 2026-12-19T21:00:00Z/)
+    ).toBeTruthy();
+    const panels = screen.getAllByRole("region", { name: "4-lane repair race" });
+    const recorded = panels[panels.length - 1];
+    expect(within(recorded).getByText("WINNER")).toBeTruthy();
+    expect(within(recorded).getAllByText("recorded-model").length).toBeGreaterThan(0);
+    fireEvent.click(within(recorded).getByRole("button", { name: /Apply verified SQL/ }));
+    expect((screen.getByLabelText("General SQL") as HTMLTextAreaElement).value).toBe(
+      "SELECT recorded_fix FROM accounts"
+    );
+  });
+
+  it("builds a run from any 2–4 uploaded CSVs using client-side headers", async () => {
+    const fileA = { name: "accounts.csv", text: async () => "account_id,tier\n001,gold\n" } as unknown as File;
+    const fileB = { name: "invoices.csv", text: async () => "account_id,amount_usd,status\n001,10.00,paid\n" } as unknown as File;
+    createGeneralRun.mockResolvedValue({ ...runSummary, run_id: "grun-up", preset: undefined, presets: [] });
+    render(<AnyTablesView />);
+    await screen.findByRole?.("button", { name: /Upload any 2–4 CSVs/ });
+    fireEvent.click(screen.getByRole("button", { name: /Upload any 2–4 CSVs/ }));
+    const input = screen.getByLabelText("Upload CSV files");
+    fireEvent.change(input, { target: { files: [fileA, fileB] } });
+    expect(await screen.findByLabelText("Grain table")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter column"), { target: { value: "status" } });
+    fireEvent.change(screen.getByLabelText("Filter value"), { target: { value: "paid" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "tier" }));
+    fireEvent.click(screen.getByRole("button", { name: /Create run/ }));
+    await waitFor(() => expect(createGeneralRun).toHaveBeenCalled());
+    const [files, sent] = createGeneralRun.mock.calls[0];
+    expect(files).toHaveLength(2);
+    expect(sent).toMatchObject({
+      grain_table: "accounts",
+      grain_key: "account_id",
+      metrics: [
+        {
+          table: "invoices", key_col: "account_id", amount_col: "amount_usd",
+          output_col: "metric_cents", filter_col: "status", filter_value: "paid", scale: 100,
+        },
+      ],
+      passthrough_cols: ["tier"],
+    });
+  });
+});

@@ -5,7 +5,12 @@ import type {
   AppConfig,
   CompareResult,
   CustomSqlResult,
+  GeneralCheckResult,
+  GeneralContract,
+  GeneralDomain,
+  GeneralRunSummary,
   MappingPreview,
+  RaceResult,
   OrderTrace,
   OrdersPage,
   RepairResult,
@@ -157,3 +162,57 @@ export async function repairSql(
     })
   );
 }
+
+// ------------------------------------------------- any-table vertical
+
+export async function fetchGeneralPresets(): Promise<GeneralDomain[]> {
+  return unwrap<GeneralDomain[]>(await fetch("/api/general/presets"));
+}
+
+export async function createGeneralPresetRun(domain: string): Promise<GeneralRunSummary> {
+  return unwrap<GeneralRunSummary>(
+    await fetch(`/api/general/runs/preset/${encodeURIComponent(domain)}`, { method: "POST" })
+  );
+}
+
+export async function createGeneralRun(
+  files: File[],
+  contract: Partial<GeneralContract>
+): Promise<GeneralRunSummary> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  form.append("contract", JSON.stringify(contract));
+  return unwrap<GeneralRunSummary>(await fetch("/api/general/runs", { method: "POST", body: form }));
+}
+
+export async function checkGeneralSql(
+  runId: string,
+  sql: string
+): Promise<GeneralCheckResult> {
+  return unwrap<GeneralCheckResult>(
+    await fetch(`/api/general/runs/${runId}/check-sql`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sql }),
+    })
+  );
+}
+
+// Opt-in, consent-gated 4-lane parallel repair race. Every lane's SQL is
+// judged by the independent oracle on the server.
+export async function raceGeneralRepair(
+  runId: string,
+  sql: string,
+  consent: boolean
+): Promise<RaceResult> {
+  return unwrap<RaceResult>(
+    await fetch(`/api/general/runs/${runId}/race-repair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sql, consent }),
+    })
+  );
+}
+
+export const generalExportUrl = (runId: string, sql: string): string =>
+  `/api/general/runs/${runId}/export?sql=${encodeURIComponent(sql)}`;

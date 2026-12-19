@@ -237,3 +237,126 @@ export interface RepairResult {
   total_elapsed_ms: number;
   model: string | null;
 }
+
+// ------------------------------------------------ any-table vertical (Stage 2)
+
+export interface GeneralMetricSpec {
+  table: string;
+  key_col: string;
+  amount_col: string;
+  output_col: string;
+  filter_col: string | null;
+  filter_value: string | null;
+  scale: number;
+}
+
+export interface GeneralContract {
+  grain_table: string;
+  grain_key: string;
+  metrics: GeneralMetricSpec[];
+  passthrough_cols: string[];
+  detail_tables: string[];
+}
+
+export interface GeneralPreset {
+  key: string;
+  label: string;
+  why: string;
+  sql: string;
+}
+
+export interface GeneralDomain {
+  key: string;
+  label: string;
+  description: string;
+  tables: { name: string; rows: number }[];
+  contract: GeneralContract;
+  presets: GeneralPreset[];
+}
+
+export interface GeneralOracleSummary {
+  grain_key: string;
+  keys: number;
+  tables: Record<string, number>;
+  global_totals: Record<string, number | string>;
+  null_keys: Record<string, number>;
+  fanout_rows: number;
+  max_fanout: number;
+  orphan_rows: Record<string, number>;
+}
+
+export interface GeneralRunSummary {
+  run_id: string;
+  contract: GeneralContract;
+  tables: { name: string; rows: number; columns: string[] }[];
+  oracle: GeneralOracleSummary;
+  preset?: string;
+  presets?: GeneralPreset[];
+}
+
+export interface GeneralMetricValue {
+  expected: number | string | null;
+  got: number | string | null;
+  difference: number | string | null;
+}
+
+export interface GeneralMismatch {
+  grain_key: string | null;
+  result_rows: number;
+  reason: string;
+  metrics: Record<string, GeneralMetricValue>;
+  passthrough: Record<string, { expected: string | null; got: string | null }>;
+}
+
+export interface GeneralCheckResult {
+  label: string;
+  grain_key: string;
+  columns: string[];
+  elapsed_ms: number;
+  rows_returned: number;
+  checks: CheckResult[];
+  passed: boolean;
+  mismatch_total: number;
+  mismatches: GeneralMismatch[];
+  totals: Record<
+    string,
+    { expected: number | string | null; reported: number | string; difference: number | string }
+  >;
+}
+
+export interface LaneReceipt {
+  round: number;
+  lane: number;
+  strategy: string;
+  model: string | null;
+  requested_model: string;
+  served_model: string | null;
+  elapsed_ms: number;
+  verify_ms: number;
+  passed: boolean;
+  mismatch_count: number | null;
+  failed_checks: string[];
+  sql: string | null;
+  error: string | null;
+}
+
+export interface RaceResult {
+  status: string; // verified | failed | unavailable | rate_limited | timeout | error | invalid
+  note: string;
+  final_sql: string | null;
+  winning_lane: number | null;
+  winning_round: number | null;
+  rounds: LaneReceipt[];
+  wall_ms: number;
+  sum_lane_ms: number;
+  first_pass_ms?: number | null;
+  round1_passed_lanes?: number;
+  model: string | null;
+}
+
+export interface RecordedRaceFile {
+  generated_at: string | null;
+  source: string;
+  note?: string;
+  presets: Record<string, Record<string, { initial_mismatch_count: number; race: RaceResult }>>;
+}

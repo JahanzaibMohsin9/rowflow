@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleHelp, Upload, X, Loader2, FlaskConical } from "lucide-react";
+import { CircleHelp, Upload, X, Loader2, FlaskConical, GitFork, Table2 } from "lucide-react";
 import { fetchConfig, fetchSample, deleteRun, createBenchmarkRun } from "./api";
 import SampleView, { type Sample } from "./SampleView";
 import ImportView from "./ImportView";
 import RunView from "./RunView";
+import AnyTablesView from "./AnyTablesView";
 import { LOCAL_CONFIG, type AppConfig, type RunCreated } from "./types";
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState(false);
   const [quickDemo, setQuickDemo] = useState(false);
+  const [mode, setMode] = useState<"payments" | "tables">("payments");
 
   useEffect(() => {
     fetchSample<Sample>()
@@ -79,6 +81,17 @@ export default function App() {
             <i />
             {config.public_demo ? "Public demo" : "Local workspace"}
           </span>
+          <nav className="mode-switch" aria-label="Workspace">
+            <button
+              aria-pressed={mode === "payments"}
+              onClick={() => setMode("payments")}
+            >
+              <GitFork size={14} /> Payment trace
+            </button>
+            <button aria-pressed={mode === "tables"} onClick={() => setMode("tables")}>
+              <Table2 size={14} /> Any tables &amp; SQL race
+            </button>
+          </nav>
           <button
             className="help"
             onClick={() => guide.current?.showModal()}
@@ -87,7 +100,7 @@ export default function App() {
             <CircleHelp size={17} />
             <span>Quick guide</span>
           </button>
-          {!importing && !run && (
+          {mode === "payments" && !importing && !run && (
             <button
               className="primary try-benchmark"
               disabled={starting}
@@ -97,7 +110,7 @@ export default function App() {
               {starting ? "Generating…" : "Try 2,000 orders"}
             </button>
           )}
-          {!importing && (
+          {mode === "payments" && !importing && (
             <button
               className={run ? "primary" : "secondary import-link"}
               disabled={starting}
@@ -170,7 +183,8 @@ export default function App() {
           </p>
         </article>
       </dialog>
-      {importing && (
+      {mode === "tables" && <AnyTablesView />}
+      {mode === "payments" && importing && (
         <ImportView
           config={config}
           onBack={() => setImporting(false)}
@@ -178,7 +192,7 @@ export default function App() {
           onDiscard={run ? () => replaceRun(null) : undefined}
         />
       )}
-      <div hidden={importing}>
+      <div hidden={importing || mode === "tables"}>
         {run ? (
           <RunView
             key={run.run_id}

@@ -2357,3 +2357,584 @@ button.sql-miss small {
     row-gap: 9px;
   }
 }
+
+/* ---------------------------------------------- workspace switcher */
+.mode-switch {
+  display: flex;
+  gap: 4px;
+  background: #eef0f6;
+  border-radius: 10px;
+  padding: 3px;
+}
+.mode-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 680;
+  padding: 6px 11px;
+  border-radius: 8px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mode-switch button[aria-pressed="true"] {
+  background: white;
+  color: var(--violet);
+  box-shadow: 0 1px 2px #28325d14;
+}
+
+/* ---------------------------------------------- any tables workspace */
+.anytables .meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.domain-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.domain-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 15px 15px 14px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: 0 2px 4px #28325d04;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.domain-card:hover:not(:disabled) {
+  border-color: #c9c2f5;
+  box-shadow: 0 4px 14px #5945df14;
+}
+.domain-card.active {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 2px #5945df22;
+}
+.domain-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #f1efff;
+  color: var(--violet);
+}
+.domain-card b {
+  font-size: 15px;
+  letter-spacing: -0.2px;
+}
+.domain-card small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.domain-card em {
+  font-style: normal;
+  font: 600 11px var(--mono);
+  color: var(--muted);
+  background: #f2f3f8;
+  border-radius: 6px;
+  padding: 3px 7px;
+  margin-top: auto;
+}
+.domain-card.upload .domain-icon {
+  background: #e9f7f1;
+  color: var(--green);
+}
+
+.upload-form {
+  padding: 17px 20px 20px;
+  margin-bottom: 18px;
+}
+.upload-form > .row {
+  justify-content: space-between;
+}
+.upload-form h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.dropzone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1.5px dashed #cfd4e4;
+  border-radius: 11px;
+  background: #fafbfe;
+  color: var(--muted);
+  cursor: pointer;
+}
+.dropzone svg {
+  color: var(--violet);
+  flex: none;
+}
+.dropzone b {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+}
+.dropzone small {
+  font-size: 12.5px;
+}
+.dropzone input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.upload-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.upload-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.upload-fields select,
+.upload-fields input {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 8px;
+  min-width: 0;
+}
+.upload-tables {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.upload-tables span {
+  background: #f2f3f8;
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.passthrough {
+  grid-column: 1 / -1;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 12px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.passthrough legend {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  padding: 0 5px;
+}
+.passthrough .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-direction: row;
+  font-weight: 550;
+  color: var(--ink);
+}
+.upload-fields > .actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+
+.run-summary {
+  padding: 15px 20px;
+  margin-bottom: 14px;
+}
+.run-summary > .row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.run-summary h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.run-tables {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.run-tables em {
+  font-style: normal;
+  font: 600 11.5px var(--mono);
+  background: #f2f3f8;
+  border-radius: 6px;
+  padding: 3px 7px;
+  color: var(--muted);
+}
+.oracle-line {
+  margin-top: 9px;
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.oracle-total {
+  background: #f1efff;
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12.5px;
+}
+.any-sql {
+  margin-bottom: 16px;
+  padding: 16px 20px 18px;
+}
+.race-launch {
+  margin-top: 14px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.race-button {
+  align-self: flex-end;
+}
+.general-result {
+  margin-bottom: 16px;
+  padding: 16px 20px 18px;
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+.metric {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 11px 13px;
+  background: #fafbfe;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.metric span {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.metric strong {
+  font-size: 20px;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.metric small {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.metric.bad strong {
+  color: var(--red);
+}
+.general-miss {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.general-miss b {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.general-miss span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.general-miss small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------- 4-lane race panel */
+.race-wrap {
+  padding: 16px 20px 20px;
+  margin-bottom: 16px;
+}
+.race-panel + .race-panel {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.race-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+.race-head.good b {
+  color: var(--green);
+}
+.race-head.bad b {
+  color: var(--red);
+}
+.race-note {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.race-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.race-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.race-stats b {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.race-stats .speed {
+  background: #e9f7f1;
+  color: var(--green);
+  font-weight: 750;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.race-round + .race-round {
+  margin-top: 14px;
+}
+.race-round h3,
+.winning-sql h3 {
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.race-round h3 small,
+.winning-sql h3 small {
+  font: 600 11px var(--mono);
+  background: #eff1f7;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.race-lanes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.lane-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 12px;
+  background: #fafbfe;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.lane-card.winner {
+  border-color: #7fd4b6;
+  background: #f1fbf6;
+  box-shadow: 0 0 0 2px #16ac8622;
+}
+.lane-card.pass {
+  border-color: #bfe6d6;
+  background: #f6fcf9;
+}
+.lane-card.fail {
+  border-color: #f1cfc6;
+  background: #fff9f6;
+}
+.lane-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lane-no {
+  font: 700 11px var(--mono);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.lane-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 750 10.5px var(--mono);
+  border-radius: 999px;
+  padding: 3px 8px;
+  letter-spacing: 0.3px;
+}
+.lane-status.winner {
+  background: var(--green);
+  color: white;
+}
+.lane-status.pass {
+  background: #d9f4e9;
+  color: var(--green);
+}
+.lane-status.fail {
+  background: #fbe3dc;
+  color: var(--red);
+}
+.lane-card h4 {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.lane-model {
+  font: 500 11px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.lane-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lane-meta .ok {
+  color: var(--green);
+  font-weight: 700;
+}
+.lane-meta .bad {
+  color: var(--red);
+  font-weight: 650;
+}
+.lane-checks {
+  font: 500 11px var(--mono);
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.lane-card details {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.lane-card summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.lane-card pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: #12162d;
+  color: #e9ebff;
+  border-radius: 8px;
+  font: 500 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+}
+.winning-sql {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.sql-diff {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: #12162d;
+  color: #e9ebff;
+  border-radius: 10px;
+  font: 500 12px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sql-diff .diff-add {
+  color: #8ef0c8;
+  background: #16ac8622;
+  display: inline-block;
+  width: 100%;
+}
+.sql-diff .diff-del {
+  color: #ffb3a1;
+  background: #c8412822;
+  display: inline-block;
+  width: 100%;
+  text-decoration: line-through;
+  text-decoration-color: #ffb3a1aa;
+}
+
+@media (max-width: 1000px) {
+  .domain-cards,
+  .race-lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .upload-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .top > div {
+    gap: 10px;
+  }
+  .help span {
+    display: none;
+  }
+  .brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+  .brand svg {
+    width: 28px;
+    height: 28px;
+  }
+  .mode-switch {
+    gap: 2px;
+    padding: 2px;
+  }
+  .mode-switch button {
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+  .mode-switch button svg {
+    display: none;
+  }
+  .domain-cards,
+  .race-lanes,
+  .upload-fields {
+    grid-template-columns: 1fr;
+  }
+  .race-button {
+    align-self: stretch;
+  }
+}
