@@ -2128,7 +2128,7 @@ button.sql-miss small {
   gap: 10px;
   flex-wrap: wrap;
 }
-.final-sql {
+.custom-sql .final-sql {
   flex: 1 1 320px;
   min-width: 0;
   font: 500 12px/1.55 var(--mono);
