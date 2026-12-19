@@ -162,6 +162,24 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+it("finds equal payments without a manual order ID or an advisor request", async () => {
+  render(<RunView run={run} onReset={() => undefined} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Unpin order" }));
+  fireEvent.click(screen.getByRole("button", { name: "Trace equal payments" }));
+  expect(await screen.findByText(/Order trace/)).toBeTruthy();
+  expect(fetchOrders).toHaveBeenCalledWith("run-1", "naive_join", "equal_payments", null, null);
+  expect((screen.getByLabelText("Evidence filter") as HTMLSelectElement).value).toBe("equal_payments");
+  expect(compareRun).not.toHaveBeenCalled();
+});
+
+it("disables comparison and advice when input rows have missing parent orders", async () => {
+  render(<RunView run={{ ...run, blocked: "orphan_children" }} onReset={() => undefined} />);
+  expect(await screen.findByText(/Verification blocked/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Group by order/ }));
+  expect(compareRun).not.toHaveBeenCalled();
+  expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+});
+
 describe("strategy selection before comparison (review finding 1)", () => {
   it("keeps controls mounted and computes the plan locally on demand", async () => {
     compareRun.mockResolvedValue({
@@ -187,6 +205,31 @@ describe("strategy selection before comparison (review finding 1)", () => {
     await waitFor(() =>
       expect(screen.getByText("Reconciled on this input")).toBeTruthy()
     );
+  });
+
+  it("lists an uncomputed strategy only after its compare resolves", async () => {
+    let resolve!: (v: Awaited<ReturnType<typeof api.compareRun>>) => void;
+    compareRun.mockReturnValue(new Promise((r) => (resolve = r)));
+    render(<RunView run={run} onReset={() => undefined} />);
+    await waitFor(() =>
+      expect(fetchOrders).toHaveBeenCalledWith("run-1", "naive_join", "changed", null, null)
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Group by order/ }));
+    await waitFor(() =>
+      expect(compareRun).toHaveBeenCalledWith("run-1", ["group_children"], false)
+    );
+    // No parallel listing scan while the compare is still running.
+    expect(fetchOrders.mock.calls.some((c) => c[1] === "group_children")).toBe(false);
+
+    resolve({ results: [report("group_children", true, 0)], advisory: null });
+    await waitFor(() =>
+      expect(fetchOrders).toHaveBeenCalledWith("run-1", "group_children", "changed", null, null)
+    );
+    expect(fetchOrders.mock.calls.filter((c) => c[1] === "group_children").length).toBe(1);
+    // The evidence list loads cleanly once computed.
+    expect(await screen.findByRole("button", { name: /00042/ })).toBeTruthy();
+    expect(screen.queryByText(/Could not load orders/)).toBeNull();
   });
 
   it("keeps a retry path and the previous result when the compute fails", async () => {
@@ -251,6 +294,33 @@ describe("pinned trace survives strategy changes (review finding 3)", () => {
     );
   });
 
+  it("scrolls the trace into view on phones and the strategy bar on desktop", async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    const width = window.innerWidth;
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+      render(<RunView run={run} onReset={() => undefined} />);
+      fireEvent.click(await screen.findByRole("button", { name: /00042/ }));
+      await waitFor(() => expect(scrolled.length).toBeGreaterThan(0));
+      expect(scrolled.at(-1)?.classList.contains("flow")).toBe(true);
+
+      cleanup();
+      scrolled.length = 0;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1366 });
+      render(<RunView run={run} onReset={() => undefined} />);
+      fireEvent.click(await screen.findByRole("button", { name: /00042/ }));
+      await waitFor(() => expect(scrolled.length).toBeGreaterThan(0));
+      expect(scrolled.at(-1)?.classList.contains("plans")).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    }
+  });
+
   it("searches server-side and resets the listing on change", async () => {
     render(<RunView run={run} onReset={() => undefined} />);
     const input = await screen.findByLabelText("Search order ids");
@@ -265,5 +335,39 @@ describe("pinned trace survives strategy changes (review finding 3)", () => {
         "0004"
       )
     );
+  });
+});
+
+describe("source rows panel lists one payment page at a time", () => {
+  it("labels which payment page is listed when an order has more than four", async () => {
+    const { default: PaymentFlow } = await import("./PaymentFlow");
+    const payments = Array.from({ length: 6 }, (_, i) => ({
+      payment_id: String(i + 1),
+      cents: 1000 + i,
+      copies: 1,
+    }));
+    const many: OrderTrace = {
+      ...trace,
+      source: {
+        ...trace.source,
+        payment_csv_rows: [1, 2, 3, 4, 5, 6],
+        payments: payments.map(({ payment_id, cents }) => ({ payment_id, cents })),
+        paid_cents: 6015,
+      },
+    };
+    const plan = { ...trace.plans[2], reported_cents: 6015, payment_copies: payments };
+    render(
+      <PaymentFlow
+        order="00042"
+        items={["1", "2"]}
+        payments={payments}
+        plan={plan}
+        source={6015n}
+        details={many}
+      />
+    );
+    expect(screen.getByText(/Payments 1–4 of 6 \(current page\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText(/Payments 5–6 of 6 \(current page\)/)).toBeTruthy();
   });
 });

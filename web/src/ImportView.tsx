@@ -1,7 +1,7 @@
 // Three-slot CSV importer. Local processing only; detected column
 // mappings are confirmed BEFORE any analysis runs.
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,12 +11,7 @@ import {
   SearchCheck,
   TriangleAlert,
 } from "lucide-react";
-import {
-  ApiFailure,
-  createRun,
-  previewMapping,
-  type ApiFailure as Failure,
-} from "./api";
+import { ApiFailure, createRun, previewMapping, type ApiFailure as Failure } from "./api";
 import type { RunCreated } from "./types";
 import { fmtInt } from "./format";
 
@@ -65,22 +60,29 @@ function describeError(error: unknown): string {
 
 export default function ImportView({
   onBack,
+  onDiscard,
   onDone,
 }: {
   onBack: () => void;
+  onDiscard?: () => void;
   onDone: (run: RunCreated) => void;
 }) {
   const [picked, setPicked] = useState<Partial<Record<Slot, File>>>({});
-  const [mapping, setMapping] = useState<Record<string, Record<string, string>> | null>(
-    null
-  );
+  const [mapping, setMapping] = useState<Record<string, Record<string, string>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | "check" | "run">(null);
-  const inputs = useRef<Partial<Record<Slot, HTMLInputElement>>>({});
+  const [drag, setDrag] = useState<Slot | null>(null);
 
   const ready = SLOTS.every((s) => picked[s.role]);
 
   function choose(role: Slot, file: File | undefined) {
+    if (busy) return;
+    if (file && (!/\.csv$/i.test(file.name) || file.size > MAX_MB * 1024 * 1024)) {
+      setPicked((p) => ({ ...p, [role]: undefined }));
+      setMapping(null);
+      setError("Choose a CSV file up to " + MAX_MB + " MiB.");
+      return;
+    }
     setPicked((p) => ({ ...p, [role]: file }));
     setMapping(null);
     setError(null);
@@ -91,11 +93,7 @@ export default function ImportView({
     setBusy("check");
     setError(null);
     try {
-      const result = await previewMapping(
-        picked.orders!,
-        picked.items!,
-        picked.payments!
-      );
+      const result = await previewMapping(picked.orders!, picked.items!, picked.payments!);
       setMapping(result.mapping);
     } catch (e) {
       setMapping(null);
@@ -123,24 +121,48 @@ export default function ImportView({
     <main>
       <div className="intro">
         <div>
-          <p className="eyebrow">Local import</p>
-          <h1>Use my CSVs</h1>
+          <p className="eyebrow">Local workspace</p>
+          <h1>Import CSVs</h1>
         </div>
-        <button className="ghost" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to sample
+        <button className="ghost" disabled={!!busy} onClick={onBack}>
+          <ArrowLeft size={16} /> Back to {onDiscard ? "analysis" : "sample"}
         </button>
       </div>
+      {onDiscard && (
+        <div className="notice">
+          Starting a new analysis replaces the current run.
+          <button className="ghost" disabled={!!busy} onClick={onDiscard}>
+            Discard run and return to sample
+          </button>
+        </div>
+      )}
       <section className="panel importer">
         <div className="slots">
           {SLOTS.map((slot) => {
             const file = picked[slot.role];
             return (
-              <div className="slot" key={slot.role}>
+              <div
+                className={drag === slot.role ? "slot over" : "slot"}
+                key={slot.role}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!busy) setDrag(slot.role);
+                }}
+                onDragLeave={() => setDrag(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDrag(null);
+                  if (busy) return;
+                  if (e.dataTransfer.files.length !== 1) {
+                    setError("Drop one CSV in each slot.");
+                    return;
+                  }
+                  choose(slot.role, e.dataTransfer.files[0]);
+                }}
+              >
                 <span className="slot-title">{slot.title}</span>
                 <input
-                  ref={(el) => {
-                    if (el) inputs.current[slot.role] = el;
-                  }}
+                  disabled={!!busy}
                   type="file"
                   accept=".csv,text/csv"
                   id={`file-${slot.role}`}
@@ -151,13 +173,11 @@ export default function ImportView({
                   {file ? (
                     <span>
                       <b>{file.name}</b>
-                      <small>
-                        {fmtInt(Math.max(1, Math.round(file.size / 1024)))} KB
-                      </small>
+                      <small>{fmtInt(Math.max(1, Math.round(file.size / 1024)))} KB</small>
                     </span>
                   ) : (
                     <span>
-                      <b>Choose {slot.title.toLowerCase()} CSV</b>
+                      <b>Drop or choose {slot.title.toLowerCase()} CSV</b>
                       <small>{slot.hint}</small>
                     </span>
                   )}
@@ -176,17 +196,12 @@ export default function ImportView({
           })}
         </div>
         <p className="foot">
-          Three UTF-8 CSV files with headers, up to {MAX_MB} MiB and{" "}
-          {fmtInt(MAX_ROWS)} rows each. Extra columns are ignored. Files never
-          leave this machine.
+          Three UTF-8 CSV files with headers, up to {MAX_MB} MiB and {fmtInt(MAX_ROWS)} rows
+          each. Extra columns are ignored. Files never leave this machine.
         </p>
         {!mapping && (
           <div className="actions">
-            <button
-              className="primary"
-              disabled={!ready || busy !== null}
-              onClick={check}
-            >
+            <button className="primary" disabled={!ready || busy !== null} onClick={check}>
               {busy === "check" ? (
                 <Loader2 className="spin" size={16} />
               ) : (
@@ -207,15 +222,17 @@ export default function ImportView({
             </div>
             <div className="actions">
               <button className="primary" disabled={busy !== null} onClick={start}>
-                {busy === "run" ? (
-                  <Loader2 className="spin" size={16} />
-                ) : (
-                  <Play size={16} />
-                )}
+                {busy === "run" ? <Loader2 className="spin" size={16} /> : <Play size={16} />}
                 {busy === "run" ? "Analyzing…" : "Start analysis"}
               </button>
             </div>
           </div>
+        )}
+        {busy === "run" && (
+          <p role="status" className="import-loading">
+            Reading files and comparing orders on this device. Large imports may take a few
+            seconds.
+          </p>
         )}
         {error && (
           <div className="import-error" role="alert">
