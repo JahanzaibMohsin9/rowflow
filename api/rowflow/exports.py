@@ -306,3 +306,23 @@ def build_export(run: Run, strategy_key: str) -> tuple[str, bytes]:
         bundle.writestr("reconciliation_report.json", report_json)
         bundle.writestr("affected_orders.csv", _csv_bytes(affected))
     return "rowflow_export.zip", buffer.getvalue()
+
+
+def load_statements(repaired_sql: str) -> list[str]:
+    """The commented load example from an exported repaired.sql, uncommented
+    and split into its three INSERT statements (orders, items, payments)."""
+    lines = repaired_sql.splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if line.startswith("-- Example load"))
+    except StopIteration:
+        raise ValueError("repaired.sql has no example load block") from None
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("--"):
+            break
+        if line.startswith(LOAD_EXAMPLE_PREFIX):
+            body.append(line[len(LOAD_EXAMPLE_PREFIX) :])
+    statements = [s.strip() for s in "\n".join(body).split(";") if s.strip()]
+    if [s.split()[2] for s in statements] != ["orders", "items", "payments"]:
+        raise ValueError("unexpected load example in repaired.sql")
+    return statements

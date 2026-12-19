@@ -136,6 +136,32 @@ Replay in a fresh DuckDB:
 .read assert_conservation.sql   -- zero rows = reconciled
 ```
 
+## Command line and CI
+
+The same ingestion, independent reference and verification run from a terminal. Exit codes: **0** every check passes, **1** conservation fails (offending order IDs and exact cent differences are printed), **2** unusable input.
+
+```sh
+cd api
+# Write the deterministic 2,000-order USD benchmark as CSV files
+uv run --locked python -m rowflow.benchmark --out ../demo
+
+# Verify a built-in strategy (default group_children) and write the export bundle
+uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../demo/items.csv \
+  --payments ../demo/payments.csv --currency USD --export ../demo/export.zip
+
+# Verify YOUR report query in CI (same sandbox as the in-app tester)
+uv run --locked python -m rowflow.check --orders ../demo/orders.csv --items ../demo/items.csv \
+  --payments ../demo/payments.csv --currency USD --query report.sql
+
+# Replay the export: generated load statements + assert_conservation.sql in a fresh DuckDB
+uv run --locked python -m rowflow.replay ../demo/export.zip ../demo
+uv run --locked python -m rowflow.replay ../demo/export.zip ../demo --break-one
+```
+
+`rowflow.check` options: `--strategy naive_join|distinct_amounts|group_children`, `--query FILE`, `--currency`, `--mapping JSON`, `--export ZIP` (built-in strategy only, written when it passes), `--limit N`, `--json`. `rowflow.replay` runs the bundle's own `repaired.sql` and the exact generated load statements against `orders.csv`, `items.csv` and `payments.csv` in the folder (rename with `--orders/--items/--payments`) and prints `PASS (0 failures)` or every failing `(order_id, failure)` row. `--break-one` freezes the correct report and adds one cent to one order's total — a simulated regression the assertion must name (changing an input row instead would move both sides of the comparison, because the view recomputes from the inputs).
+
+On the benchmark, `check` with a `COALESCE(SUM(p.cents), 0)` query exits 1 with a **$0.00** grand-total drift and names all 47 unpaid orders; `replay --break-one` exits 1 naming order `0000001`.
+
 ## Optional Nexus Auto advice
 
 The advisor is off unless you tick **Ask Nexus on compare** before **Compare all strategies** (API: `"advice": true` on `POST /api/runs/{id}/compare`) **and** set `FIREWORKS_API_KEY` in a root `.env` (copy `.env.example`). It sends only a fixed structural summary — row counts, key multiplicities, missingness, equal-amount counts — with no order IDs, rows, filenames or column names. The reply is strictly validated; the model may only choose `group_children`, `distinct_amounts` or `ask_user` (a request for clarification that executes nothing) — never SQL. A proposed plan runs locally and is verified by the same checks as any built-in strategy; the response distinguishes a recommendation, an executed strategy and a clarification request. The per-run call quota is reserved before the provider request, so simultaneous requests cannot overspend. Without a key, on timeout, provider error or malformed output the app shows “Built-in checks only” and remains fully usable. Usage of the live path may incur Fireworks charges.

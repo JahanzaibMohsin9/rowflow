@@ -16,12 +16,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import advisor, benchmark, custom_sql, engine, exports, reports
+from . import advisor, benchmark, custom_sql, exports, pipeline, reports
 from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
-from .ingestion import MAX_FILE_BYTES, ingest, preview_columns, preview_mapping
+from .ingestion import MAX_FILE_BYTES, preview_columns, preview_mapping
 from .money import CURRENCIES, DEFAULT_CURRENCY
-from .reference import build_reference
-from .runs import Run, RunStore, new_run_id, new_run_secret
+from .runs import RunStore
 from .sample import Sample, analyze_sample
 from .schemas import (
     CompareOut,
@@ -166,33 +165,10 @@ def create_benchmark_run() -> RunCreated:
 def _start_run(
     uploaded: dict[str, bytes], metric: str, currency: str, mapping: str | None
 ) -> RunCreated:
-    ingested = ingest(
-        uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
-    )
-    reference = build_reference(ingested)
-
-    db = engine.open_db()
-    try:
-        engine.load(db, ingested)
-        blocked = (
-            "orphan_children"
-            if reference.orphan_items or reference.orphan_payments
-            else None
-        )
-        run = Run(
-            id=new_run_id(),
-            secret=new_run_secret(),
-            db=db,
-            ingested=ingested,
-            reference=reference,
-            warnings=reports.warnings_for(reference),
-            blocked=blocked,
-            currency=currency,
-        )
-        baseline = reports.execute_strategy(run, BASELINE)
-    except Exception:
-        db.close()
-        raise
+    run = pipeline.build_run(uploaded, currency, mapping)
+    ingested = run.ingested
+    reference = run.reference
+    baseline = reports.execute_strategy(run, BASELINE)  # cached by build_run
     store.add(run)
     return RunCreated(
         run_id=run.id,

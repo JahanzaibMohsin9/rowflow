@@ -47,3 +47,16 @@ def cents_json(cents: int | None) -> int | str | None:
     if cents is None:
         return None
     return cents if abs(cents) <= JS_SAFE else str(cents)
+
+
+def format_cents(cents: int | None, currency: str = DEFAULT_CURRENCY) -> str:
+    """Plain-text money for terminals and logs, exact from integer cents.
+    None (no payment records) prints as NULL, never as zero."""
+    if cents is None:
+        return "NULL"
+    symbol = CURRENCIES.get(currency, currency + " ")
+    if currency == "BRL":
+        symbol += " "
+    sign = "-" if cents < 0 else ""
+    units, frac = divmod(abs(cents), 100)
+    return f"{sign}{symbol}{units:,}.{frac:02d}"

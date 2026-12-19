@@ -31,3 +31,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# CLI demo output (rowflow.benchmark / check --export)
+demo/

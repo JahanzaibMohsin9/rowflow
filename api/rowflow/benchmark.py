@@ -117,3 +117,30 @@ def generate(seed: int = SEED, order_count: int = ORDER_COUNT) -> Benchmark:
             payments.append([order_id, tender, _money(cents), str(seq)])
 
     return Benchmark(_csv(orders), _csv(items), _csv(payments))
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(
+        prog="python -m rowflow.benchmark",
+        description="Write the deterministic 2,000-order USD benchmark as CSV files.",
+    )
+    parser.add_argument("--out", required=True, help="folder for orders/items/payments.csv")
+    args = parser.parse_args(argv)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    data = generate()
+    for name, content in (
+        ("orders", data.orders_csv),
+        ("items", data.items_csv),
+        ("payments", data.payments_csv),
+    ):
+        (out / f"{name}.csv").write_bytes(content)
+    print(f"wrote orders.csv, items.csv, payments.csv to {out} (seed {SEED}, {CURRENCY})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
