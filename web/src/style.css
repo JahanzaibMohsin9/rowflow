@@ -1,0 +1,76 @@
+:root {
+  font-family: "Manrope Variable", sans-serif;
+  color: #142b36;
+  background: #f6f7f4;
+  --muted: #54666c;
+  --border: #dde3df;
+  --accent: #046954;
+  --mono: "JetBrains Mono Variable", monospace;
+}
+* { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+header { background: #112e37; color: white; }
+header > div, main { width: min(1060px, 94%); margin: 0 auto; }
+header > div, .intro, .panel-title, .payment, .subtotal, summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+header > div { height: 62px; }
+header b, .source, .totals span, .foot { display: flex; gap: 9px; align-items: center; }
+header b { font-size: 21px; letter-spacing: -.8px; }
+header b svg { color: #70dfc2; transform: rotate(90deg); }
+header span { color: #c1d6d6; font-size: 13px; }
+main { padding: 32px 0 50px; }
+.eyebrow, .legend { font-size: 11px; letter-spacing: 1.4px; font-weight: 800; text-transform: uppercase; }
+.eyebrow { color: var(--accent); }
+h1 { font-size: clamp(25px, 4vw, 36px); letter-spacing: -1.5px; margin-top: 4px; }
+h2 { font-size: 17px; letter-spacing: -.35px; }
+.source, small, .trace p, .foot { color: var(--muted); font-size: 13px; line-height: 1.6; }
+button, summary { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+button:focus-visible, summary:focus-visible { outline: 3px solid #5586cd; outline-offset: -3px; }
+.plans { display: flex; gap: 4px; margin: 21px 0 14px; }
+.plans button { padding: 10px 15px; border-radius: 7px; font-weight: 700; font-size: 14px; }
+button:hover { background: #edf2ee; }
+.plans button[aria-pressed=true] { background: #163843; color: #fff; }
+.totals, .panels { display: grid; gap: 14px; margin-bottom: 14px; }
+.totals { grid-template-columns: repeat(3, 1fr); }
+.totals > div, .panel { border: 1px solid var(--border); background: white; border-radius: 13px; }
+.totals > div { padding: 18px 22px; }
+.totals span { font-size: 13px; font-weight: 650; }
+.totals strong { display: block; margin-top: 7px; font: 650 clamp(19px, 3vw, 29px) var(--mono); letter-spacing: -1px; }
+.totals .warning { background: #fff0e7; color: #a43a11; border-color: #f6d4ba; }
+.totals .ok { background: #e0f7ed; color: var(--accent); border-color: #b9e4d4; }
+.panels { grid-template-columns: 1.3fr 1fr; }
+.panel { min-width: 0; }
+.panel-title { padding: 18px 21px; border-bottom: 1px solid var(--border); }
+.line { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr 16px; align-items: center; gap: 10px; padding: 12px 20px; text-align: right; }
+.line > :first-child { text-align: left; }
+.line.legend { color: var(--muted); padding-bottom: 6px; }
+button.line, .payment, .subtotal strong, pre { font: 500 13px var(--mono); }
+.line[aria-pressed=true] { box-shadow: inset 4px 0 var(--accent); background: #e6f5ef; }
+.bad { color: #aa370c; font-weight: 750; }
+.foot, .trace p { margin: 16px 21px; }
+.payment { margin: 8px 21px; padding: 12px; border-radius: 7px; background: #f3f6f5; }
+.payment b { min-width: 64px; text-align: right; }
+.subtotal { padding: 14px 0 0; margin: 16px 21px; border-top: 1px solid var(--border); font-size: 14px; }
+.subtotal strong { font-size: 17px; }
+summary { padding: 16px 21px; justify-content: flex-start; font-size: 14px; font-weight: 700; list-style: none; }
+summary svg:last-child { margin-left: auto; }
+details[open] summary svg:last-child { transform: rotate(90deg); }
+pre { overflow: auto; background: #112e37; color: #d5f7ec; padding: 20px; line-height: 1.7; margin: 0; border-radius: 0 0 12px 12px; }
+@media(max-width: 820px) {
+  .panels { grid-template-columns: 1fr; }
+  .totals > div { padding: 14px; }
+}
+@media(max-width: 620px) {
+  main { padding-top: 20px; }
+  .intro { align-items: flex-start; flex-direction: column; }
+  .totals { grid-template-columns: 1fr; gap: 5px; }
+  .totals > div { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
+  .totals strong { margin: 0; }
+  .plans button { font-size: 12px; padding: 8px 6px; flex: 1; }
+  .line { padding: 12px 10px; gap: 3px; }
+  button.line { font-size: 11px; }
+  .legend { font-size: 10px; }
+  .panel-title { padding: 14px; }
+  .foot { font-size: 12px; }
+}

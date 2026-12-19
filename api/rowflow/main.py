@@ -1,0 +1,188 @@
+"""RowFlow local API. Localhost only, one worker, no auth claims.
+
+Synchronous handlers run blocking DuckDB work off the event loop. The
+original /api/sample endpoint is preserved as the smoke test.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Annotated
+
+from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from . import engine, reports
+from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
+from .ingestion import MAX_FILE_BYTES, ingest
+from .reference import build_reference
+from .runs import Run, RunStore, new_run_id, new_run_secret
+from .sample import Sample, analyze_sample
+from .schemas import (
+    CompareOut,
+    CompareRequest,
+    FilterName,
+    OrdersPage,
+    RunCreated,
+    StrategyKey,
+    TraceOut,
+)
+from .strategies import BASELINE
+
+log = logging.getLogger("rowflow")
+
+app = FastAPI(title="RowFlow", version="0.2.0")
+store = RunStore()
+
+
+@app.exception_handler(RowFlowError)
+async def rowflow_error(_: Request, exc: RowFlowError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail()})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    fields = [".".join(str(p) for p in err.get("loc", ())[1:]) for err in exc.errors()]
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": {
+                "error": "invalid_request",
+                "message": "Request validation failed",
+                "fields": fields,
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
+    log.error("unhandled %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": {"error": "internal", "message": "Unexpected server error"}},
+    )
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/sample")
+def sample() -> Sample:
+    return analyze_sample()
+
+
+@app.post("/api/runs", status_code=201, response_model=RunCreated)
+def create_run(
+    orders: Annotated[UploadFile, File()],
+    items: Annotated[UploadFile, File()],
+    payments: Annotated[UploadFile, File()],
+    metric: Annotated[str, Form()] = "payments_per_order",
+    currency: Annotated[str, Form()] = "BRL",
+    mapping: Annotated[str | None, Form()] = None,
+) -> RunCreated:
+    if metric != "payments_per_order":
+        raise InvalidInput(
+            "only one metric is supported", field="metric", expected=["payments_per_order"]
+        )
+    if currency != "BRL":
+        raise InvalidInput("only BRL is supported", field="currency", expected=["BRL"])
+
+    uploaded = {}
+    for role, upload in (("orders", orders), ("items", items), ("payments", payments)):
+        content = upload.file.read(MAX_FILE_BYTES + 1)
+        if len(content) > MAX_FILE_BYTES:
+            raise TooLarge(
+                f"{role} file exceeds the 25 MiB limit",
+                file=role,
+                limit_bytes=MAX_FILE_BYTES,
+            )
+        uploaded[role] = content
+
+    ingested = ingest(
+        uploaded["orders"], uploaded["items"], uploaded["payments"], mapping
+    )
+    reference = build_reference(ingested)
+
+    db = engine.open_db()
+    try:
+        engine.load(db, ingested)
+        blocked = (
+            "orphan_children"
+            if reference.orphan_items or reference.orphan_payments
+            else None
+        )
+        run = Run(
+            id=new_run_id(),
+            secret=new_run_secret(),
+            db=db,
+            ingested=ingested,
+            reference=reference,
+            warnings=reports.warnings_for(reference),
+            blocked=blocked,
+        )
+        baseline = reports.execute_strategy(run, BASELINE)
+    except Exception:
+        db.close()
+        raise
+    store.add(run)
+    return RunCreated(
+        run_id=run.id,
+        metric=metric,
+        currency=currency,
+        mapping=ingested.mapping,
+        counts={
+            "orders": reference.order_count,
+            "items": reference.item_rows,
+            "payments": reference.payment_rows,
+            "estimated_joined_rows": sum(
+                f.joined_rows for f in reference.orders.values()
+            ),
+        },
+        source=reports.source_summary(reference),
+        warnings=run.warnings,
+        blocked=run.blocked,
+        baseline=baseline,
+        strategies=reports.available_strategies(),
+    )
+
+
+@app.get("/api/runs/{run_id}/orders", response_model=OrdersPage)
+def list_orders(
+    run_id: str,
+    strategy: StrategyKey = BASELINE,
+    filter: FilterName = "all",
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=reports.PAGE_MAX)] = 50,
+) -> OrdersPage:
+    run = store.get(run_id)
+    return reports.orders_page(run, strategy, filter, limit, cursor)
+
+
+@app.get("/api/runs/{run_id}/orders/{key}", response_model=TraceOut)
+def get_order(run_id: str, key: str) -> TraceOut:
+    run = store.get(run_id)
+    return reports.order_trace(run, key)
+
+
+@app.post("/api/runs/{run_id}/compare", response_model=CompareOut)
+def compare(run_id: str, body: CompareRequest) -> CompareOut:
+    run = store.get(run_id)
+    if run.blocked == "orphan_children":
+        raise RunBlocked(
+            "Verification is blocked: child rows reference orders that are not in the orders file",
+            reason=run.blocked,
+            warnings=[w for w in run.warnings if w["kind"] == "orphan_children"],
+        )
+    unique = list(dict.fromkeys(body.strategies))
+    results = [reports.execute_strategy(run, key) for key in unique]
+    return CompareOut(results=results, advisory=None)
+
+
+@app.delete("/api/runs/{run_id}", status_code=204)
+def delete_run(run_id: str) -> Response:
+    store.delete(run_id)
+    return Response(status_code=204)

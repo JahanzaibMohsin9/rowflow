@@ -1,0 +1,33 @@
+# Private workspace material and machine configuration
+.internal/
+.private/
+research/
+data/
+.claude/
+CLAUDE.local.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.duckdb*
+*.zip
+*.csv
+!api/fixtures/*.csv
+exports/
+*.local
+# Tool outputs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.egg-info/
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.vscode/
+.idea/

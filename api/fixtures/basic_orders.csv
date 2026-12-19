@@ -1,0 +1,6 @@
+﻿order_id,order_status
+00042,delivered
+A-103,invoiced
+B-7,shipped
+C-9,delivered
+D-1,canceled
