@@ -379,7 +379,7 @@ def test_evaluate_mocked_measures_single_shot_vs_race(monkeypatch):
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)) as c:
-            return await eval_race.evaluate(client=c)
+            return await eval_race.evaluate(client=c, pause=0)
 
     results = asyncio.run(go())
     s = results["summary"]
@@ -389,7 +389,13 @@ def test_evaluate_mocked_measures_single_shot_vs_race(monkeypatch):
     assert s["total_model_calls"] == 72  # 4 lanes x 18 queries, one round
     assert s["served_models"] == {"served-eval": 72}
     assert s["median_wall_ms"] is not None and s["median_sequential_ms"] is not None
-    assert s["lanes_won"] == {"lane1": 18}  # lowest passing lane wins ties
+    # Fastest passing lane wins, so any lane can win; every query has one winner.
+    assert sum(s["lanes_won"].values()) == 18
+    assert set(s["lanes_won"]) <= {"lane1", "lane2", "lane3", "lane4"}
+    for q in results["queries"]:
+        passing = [r for r in q["rounds"] if r["passed"]]
+        fastest = min(passing, key=lambda r: (r["elapsed_ms"], r["lane"]))
+        assert q["winning_lane"] == fastest["lane"]
     assert provider.calls == 72
 
     recorded = eval_race.recorded_from_eval(results)
@@ -405,7 +411,7 @@ def test_evaluate_respects_the_call_budget(monkeypatch):
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)) as c:
-            return await eval_race.evaluate(client=c, call_budget=4)
+            return await eval_race.evaluate(client=c, call_budget=4, pause=0)
 
     results = asyncio.run(go())
     s = results["summary"]
@@ -425,3 +431,108 @@ def test_eval_race_without_key_exits_2(monkeypatch, tmp_path, capsys):
 
 def test_benchmark_metadata_is_available_through_eval_module():
     assert general_benchmarks.BENCHMARK_KEYS == ("saas_arr", "ad_roas", "health_claims")
+
+
+# --------------------------------------------------- Stage 1.5: winner + timeout
+
+
+def test_fastest_passing_lane_wins_not_lowest_index():
+    from rowflow.repair_race import LaneReceipt, pick_winner
+
+    def r(lane: int, passed: bool, elapsed: int) -> LaneReceipt:
+        return LaneReceipt(
+            round=1, lane=lane, strategy=f"s{lane}", requested_model="m",
+            elapsed_ms=elapsed, passed=passed,
+        )
+
+    # Lane 1 passes slowly, lane 3 passes fastest: lane 3 must win.
+    receipts = [r(1, True, 900), r(2, False, 100), r(3, True, 300), r(4, False, 50)]
+    winner = pick_winner(receipts)
+    assert winner is not None and winner.lane == 3 and winner.elapsed_ms == 300
+    # Tie on elapsed goes to the lower lane number.
+    assert pick_winner([r(1, True, 500), r(4, True, 500)]).lane == 1
+    assert pick_winner([r(1, False, 10), r(2, False, 20)]) is None
+
+
+def test_race_records_first_pass_ms_and_picks_fastest_passing_lane(tiny_run):
+    # Lanes 1 and 2 both pass; the winner is whichever passing lane was faster.
+    provider = RaceProvider({LANE_MARKERS[0]: GOOD, LANE_MARKERS[1]: GOOD})
+    out, _ = run_race(tiny_run, provider=provider)
+    assert out.status == "verified"
+    passing = [r for r in out.rounds if r.passed]
+    assert len(passing) == 2
+    fastest = min(passing, key=lambda r: (r.elapsed_ms, r.lane))
+    assert out.winning_lane == fastest.lane
+    assert out.first_pass_ms == fastest.elapsed_ms
+    assert out.first_pass_ms is not None and out.first_pass_ms <= out.sum_lane_ms
+
+
+def test_shared_client_is_one_pool_and_timeout_is_configurable():
+    import httpx
+
+    from rowflow import repair_race
+
+    assert repair_race.LANE_TIMEOUT_S == 25.0
+    client = repair_race.shared_client(7.5)
+    try:
+        assert isinstance(client, httpx.AsyncClient)
+        assert client.timeout.read == 7.5
+        assert client.timeout.connect == 7.5
+    finally:
+        asyncio.run(client.aclose())
+
+
+def test_evaluate_honours_timeout_and_records_it(monkeypatch):
+    monkeypatch.setattr(advisor, "load_api_key", lambda: "test-key-not-real")
+    provider = EvalProvider()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)) as c:
+            return await eval_race.evaluate(client=c, call_budget=4, timeout=30.0, pause=0)
+
+    results = asyncio.run(go())
+    assert results["lane_timeout_seconds"] == 30.0
+    assert results["query_pause_seconds"] == 0
+    first = results["queries"][0]
+    assert first["first_pass_ms"] is not None
+    assert results["summary"]["median_first_pass_ms"] is not None
+
+
+def test_eval_race_cli_accepts_timeout_and_pause(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(advisor, "load_api_key", lambda: None)
+    # Options parse cleanly; without a key the command exits 2 before any call.
+    code = eval_race.main([
+        "--timeout", "30", "--pause", "0.25", "--call-budget", "80",
+        "--out", str(tmp_path / "r.json"), "--recorded", str(tmp_path / "rec.json"),
+    ])
+    assert code == 2
+    assert "nothing was called" in capsys.readouterr().err
+
+
+def test_recorded_receipt_model_is_the_winning_lane_not_the_first_passing():
+    results = {
+        "generated_at": "2026-12-20T00:00:00Z",
+        "queries": [
+            {
+                "domain": "saas_arr", "key": "saas_where_on_left_join",
+                "initial_mismatch_count": 409, "status": "verified",
+                "final_sql": "SELECT 1", "winning_lane": 4, "winning_round": 1,
+                "wall_ms": 1902, "sum_lane_ms": 6000, "first_pass_ms": 1591,
+                "round1_passed_lanes": 2,
+                "rounds": [
+                    {"round": 1, "lane": 2, "model": "served-glm", "passed": True,
+                     "elapsed_ms": 1768, "served_model": "glm-5p3", "requested_model": "glm-5p3",
+                     "strategy": "s2", "verify_ms": 1, "mismatch_count": 0,
+                     "failed_checks": [], "sql": "SELECT 2", "error": None},
+                    {"round": 1, "lane": 4, "model": "served-deepseek", "passed": True,
+                     "elapsed_ms": 1591, "served_model": "deepseek", "requested_model": "auto",
+                     "strategy": "s4", "verify_ms": 1, "mismatch_count": 0,
+                     "failed_checks": [], "sql": "SELECT 1", "error": None},
+                ],
+            }
+        ],
+    }
+    rec = eval_race.recorded_from_eval(results)
+    entry = rec["presets"]["saas_arr"]["saas_where_on_left_join"]["race"]
+    assert entry["model"] == "served-deepseek"
+    assert entry["winning_lane"] == 4 and entry["first_pass_ms"] == 1591

@@ -29,7 +29,7 @@ from . import advisor, general_sql, repair_sql
 from .errors import InvalidInput
 from .general_runs import GeneralRun
 
-LANE_TIMEOUT_S = 14.0
+LANE_TIMEOUT_S = 25.0  # per lane, configurable via eval_race --timeout
 MAX_ROUNDS = 2
 PER_RUN_LIMIT = 2  # race requests per run (each up to 8 lane calls)
 MAX_TOKENS = 800
@@ -123,6 +123,7 @@ class RaceOut(BaseModel):
     rounds: list[LaneReceipt] = []
     wall_ms: int = 0
     sum_lane_ms: int = 0
+    first_pass_ms: int | None = None  # latency of the fastest oracle-passing lane
     round1_passed_lanes: int = 0
     model: str | None = None
 
@@ -343,6 +344,26 @@ async def _run_round(
     return receipts, wall_ms
 
 
+def pick_winner(receipts: list[LaneReceipt]) -> LaneReceipt | None:
+    """The fastest oracle-passing lane wins (lowest elapsed_ms; ties go to
+    the lower lane number). Passing is decided only by the oracle."""
+    passing = [r for r in receipts if r.passed]
+    if not passing:
+        return None
+    return min(passing, key=lambda r: (r.elapsed_ms, r.lane))
+
+
+def shared_client(timeout: float | None = None) -> httpx.AsyncClient:
+    """ONE pooled client shared by all four concurrent lanes (and reused
+    across queries by the benchmark), so the race does not open four fresh
+    TLS connections per query."""
+    return httpx.AsyncClient(
+        timeout=LANE_TIMEOUT_S if timeout is None else timeout,
+        follow_redirects=False,
+        limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+    )
+
+
 def _best_failed(run: GeneralRun, sql: str, receipts: list[LaneReceipt]) -> dict[str, Any]:
     candidates = [r for r in receipts if r.sql and not r.passed and r.error is None]
     if not candidates:
@@ -370,6 +391,7 @@ async def race(
     client: httpx.AsyncClient | None = None,
     max_rounds: int = MAX_ROUNDS,
     lanes: tuple[dict[str, str], ...] = LANES,
+    timeout: float | None = None,
 ) -> RaceOut:
     """Run the parallel race. The caller already checked consent, validated
     the SQL and reserved one quota unit."""
@@ -396,15 +418,14 @@ async def race(
     wall_total = 0
     own_client = client is None
     if own_client:
-        client = httpx.AsyncClient(timeout=LANE_TIMEOUT_S, follow_redirects=False)
+        client = shared_client(timeout)
     try:
         for round_no in range(1, max_rounds + 1):
             receipts, wall_ms = await _run_round(run, client, key, sql, round_no, lanes, feedback)
             rounds.extend(receipts)
             wall_total += wall_ms
-            winners = [r for r in receipts if r.passed]
-            if winners:
-                winner = min(winners, key=lambda r: r.lane)
+            winner = pick_winner(receipts)
+            if winner is not None:
                 return RaceOut(
                     status="verified",
                     note=f"Lane {winner.lane} ({winner.strategy}) verified by the oracle in round {round_no}",
@@ -414,6 +435,7 @@ async def race(
                     rounds=rounds,
                     wall_ms=round((time.perf_counter() - started) * 1000),
                     sum_lane_ms=sum(r.elapsed_ms for r in rounds),
+                    first_pass_ms=winner.elapsed_ms,
                     round1_passed_lanes=sum(1 for r in rounds if r.round == 1 and r.passed),
                     model=winner.served_model or winner.model,
                 )

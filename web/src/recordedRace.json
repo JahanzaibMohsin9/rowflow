@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19T20:27:56Z",
+  "generated_at": "2026-12-19T20:42:43Z",
   "source": "recorded_replay",
   "note": "Measured once with live Fireworks lanes on the bundled multi-domain benchmarks; shown in the UI as a recorded replay, not a live call.",
   "presets": {
@@ -9,8 +9,8 @@
         "race": {
           "status": "verified",
           "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": "WITH paid_invoices AS (SELECT account_id, CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_invoice_cents FROM invoices WHERE status = 'paid' GROUP BY account_id), credit_totals AS (SELECT account_id, CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents FROM credits GROUP BY account_id) SELECT a.account_id, a.tier, a.region, pi.paid_invoice_cents, ct.credit_cents FROM accounts a LEFT JOIN paid_invoices pi ON pi.account_id = a.account_id LEFT JOIN credit_totals ct ON ct.account_id = a.account_id",
-          "winning_lane": 2,
+          "final_sql": "SELECT a.account_id, a.tier, a.region, (SELECT CAST(SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS paid_invoice_cents, (SELECT CAST(SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM credits c WHERE c.account_id = a.account_id) AS credit_cents FROM accounts a",
+          "winning_lane": 4,
           "winning_round": 1,
           "rounds": [
             {
@@ -20,7 +20,7 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 2620,
+              "elapsed_ms": 1687,
               "verify_ms": 0,
               "passed": false,
               "mismatch_count": null,
@@ -35,8 +35,8 @@
               "model": "glm-5p3",
               "requested_model": "glm-5p3",
               "served_model": "glm-5p3",
-              "elapsed_ms": 3068,
-              "verify_ms": 15,
+              "elapsed_ms": 1768,
+              "verify_ms": 20,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -50,13 +50,13 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 2319,
-              "verify_ms": 14,
-              "passed": true,
-              "mismatch_count": 0,
+              "elapsed_ms": 1619,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
               "failed_checks": [],
-              "sql": "SELECT a.account_id, a.tier, a.region,\n       i.paid_invoice_cents,\n       c.credit_cents\nFROM accounts a\nLEFT JOIN (\n    SELECT account_id,\n           CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_invoice_cents\n    FROM invoices\n    WHERE status = 'paid'\n    GROUP BY account_id\n) i ON i.account_id = a.account_id\nLEFT JOIN (\n    SELECT account_id,\n           CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n    FROM credits\n    GROUP BY account_id\n) c ON c.account_id = a.account_id",
-              "error": null
+              "sql": null,
+              "error": "invalid"
             },
             {
               "round": 1,
@@ -65,8 +65,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "auto",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 2807,
-              "verify_ms": 22,
+              "elapsed_ms": 1591,
+              "verify_ms": 26,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -74,8 +74,11 @@
               "error": null
             }
           ],
-          "wall_ms": 3453,
-          "sum_lane_ms": 10814
+          "wall_ms": 1902,
+          "sum_lane_ms": 6665,
+          "first_pass_ms": 1591,
+          "round1_passed_lanes": 2,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
         }
       },
       "saas_sum_distinct_credits": {
@@ -83,8 +86,8 @@
         "race": {
           "status": "verified",
           "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices\n  WHERE status = 'paid'\n  GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits\n  GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-          "winning_lane": 1,
+          "final_sql": "SELECT a.account_id, a.tier, a.region, (SELECT CAST(SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS paid_invoice_cents, (SELECT CAST(SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM credits c WHERE c.account_id = a.account_id) AS credit_cents FROM accounts a",
+          "winning_lane": 4,
           "winning_round": 1,
           "rounds": [
             {
@@ -94,231 +97,7 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1151,
-              "verify_ms": 11,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices\n  WHERE status = 'paid'\n  GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits\n  GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 2,
-              "strategy": "Filter & NULL-Preservation Specialist",
-              "model": "glm-5p3",
-              "requested_model": "glm-5p3",
-              "served_model": "glm-5p3",
-              "elapsed_ms": 2038,
-              "verify_ms": 16,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents, cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 3,
-              "strategy": "Minimal-Diff Surgical Rewrite",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1170,
-              "verify_ms": 19,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents, cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 4,
-              "strategy": "Derived-Table / Correlated Subquery Specialist",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "auto",
-              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1358,
-              "verify_ms": 22,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "SELECT a.account_id, a.tier, a.region, (SELECT CAST(SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS paid_invoice_cents, (SELECT CAST(SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM credits c WHERE c.account_id = a.account_id) AS credit_cents FROM accounts a",
-              "error": null
-            }
-          ],
-          "wall_ms": 2377,
-          "sum_lane_ms": 5717
-        }
-      },
-      "saas_coalesce_zero": {
-        "initial_mismatch_count": 235,
-        "race": {
-          "status": "verified",
-          "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-          "winning_lane": 1,
-          "winning_round": 1,
-          "rounds": [
-            {
-              "round": 1,
-              "lane": 1,
-              "strategy": "CTE Pre-Aggregation Specialist",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 10069,
-              "verify_ms": 13,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 2,
-              "strategy": "Filter & NULL-Preservation Specialist",
-              "model": "glm-5p3",
-              "requested_model": "glm-5p3",
-              "served_model": "glm-5p3",
-              "elapsed_ms": 9778,
-              "verify_ms": 18,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 3,
-              "strategy": "Minimal-Diff Surgical Rewrite",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 9177,
-              "verify_ms": 13,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
-              "error": null
-            },
-            {
-              "round": 1,
-              "lane": 4,
-              "strategy": "Derived-Table / Correlated Subquery Specialist",
-              "model": "glm-5p3",
-              "requested_model": "auto",
-              "served_model": "glm-5p3",
-              "elapsed_ms": 9949,
-              "verify_ms": 15,
-              "passed": true,
-              "mismatch_count": 0,
-              "failed_checks": [],
-              "sql": "SELECT a.account_id, a.tier, a.region, (SELECT CAST(SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS paid_invoice_cents, (SELECT CAST(SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM credits c WHERE c.account_id = a.account_id) AS credit_cents FROM accounts a",
-              "error": null
-            }
-          ],
-          "wall_ms": 10387,
-          "sum_lane_ms": 38973
-        }
-      }
-    },
-    "ad_roas": {
-      "roas_double_fanout": {
-        "initial_mismatch_count": 570,
-        "race": {
-          "status": "timeout",
-          "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": null,
-          "winning_lane": null,
-          "winning_round": null,
-          "rounds": [
-            {
-              "round": 1,
-              "lane": 1,
-              "strategy": "CTE Pre-Aggregation Specialist",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14003,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 2,
-              "strategy": "Filter & NULL-Preservation Specialist",
-              "model": "glm-5p3",
-              "requested_model": "glm-5p3",
-              "served_model": null,
-              "elapsed_ms": 14004,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 3,
-              "strategy": "Minimal-Diff Surgical Rewrite",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14003,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 4,
-              "strategy": "Derived-Table / Correlated Subquery Specialist",
-              "model": "auto",
-              "requested_model": "auto",
-              "served_model": null,
-              "elapsed_ms": 14003,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            }
-          ],
-          "wall_ms": 14247,
-          "sum_lane_ms": 56013
-        }
-      },
-      "roas_inner_join_conversions": {
-        "initial_mismatch_count": 88,
-        "race": {
-          "status": "verified",
-          "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": "WITH sp AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend GROUP BY campaign_id\n),\ncv AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions GROUP BY campaign_id\n)\nSELECT c.campaign_id, c.channel, sp.spend_cents, cv.revenue_cents\nFROM campaigns c\nLEFT JOIN sp ON sp.campaign_id = c.campaign_id\nLEFT JOIN cv ON cv.campaign_id = c.campaign_id",
-          "winning_lane": 2,
-          "winning_round": 1,
-          "rounds": [
-            {
-              "round": 1,
-              "lane": 1,
-              "strategy": "CTE Pre-Aggregation Specialist",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 8844,
+              "elapsed_ms": 1657,
               "verify_ms": 0,
               "passed": false,
               "mismatch_count": null,
@@ -333,7 +112,317 @@
               "model": "glm-5p3",
               "requested_model": "glm-5p3",
               "served_model": "glm-5p3",
-              "elapsed_ms": 9062,
+              "elapsed_ms": 2314,
+              "verify_ms": 13,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents, cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 3,
+              "strategy": "Minimal-Diff Surgical Rewrite",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1654,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
+              "failed_checks": [],
+              "sql": null,
+              "error": "invalid"
+            },
+            {
+              "round": 1,
+              "lane": 4,
+              "strategy": "Derived-Table / Correlated Subquery Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "auto",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1655,
+              "verify_ms": 23,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "SELECT a.account_id, a.tier, a.region, (SELECT CAST(SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS paid_invoice_cents, (SELECT CAST(SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM credits c WHERE c.account_id = a.account_id) AS credit_cents FROM accounts a",
+              "error": null
+            }
+          ],
+          "wall_ms": 2377,
+          "sum_lane_ms": 7280,
+          "first_pass_ms": 1655,
+          "round1_passed_lanes": 2,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
+        }
+      },
+      "saas_coalesce_zero": {
+        "initial_mismatch_count": 235,
+        "race": {
+          "status": "verified",
+          "note": "Recorded replay from the measured 4-lane race benchmark",
+          "final_sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
+          "winning_lane": 2,
+          "winning_round": 1,
+          "rounds": [
+            {
+              "round": 1,
+              "lane": 1,
+              "strategy": "CTE Pre-Aggregation Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1313,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
+              "failed_checks": [],
+              "sql": null,
+              "error": "invalid"
+            },
+            {
+              "round": 1,
+              "lane": 2,
+              "strategy": "Filter & NULL-Preservation Specialist",
+              "model": "glm-5p3",
+              "requested_model": "glm-5p3",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 1444,
+              "verify_ms": 17,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 3,
+              "strategy": "Minimal-Diff Surgical Rewrite",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1632,
+              "verify_ms": 16,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH inv AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS paid_cents\n  FROM invoices WHERE status = 'paid' GROUP BY account_id\n),\ncr AS (\n  SELECT account_id,\n         CAST(SUM(CAST(amount_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS credit_cents\n  FROM credits GROUP BY account_id\n)\nSELECT a.account_id, a.tier, a.region,\n       inv.paid_cents AS paid_invoice_cents,\n       cr.credit_cents AS credit_cents\nFROM accounts a\nLEFT JOIN inv ON inv.account_id = a.account_id\nLEFT JOIN cr ON cr.account_id = a.account_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 4,
+              "strategy": "Derived-Table / Correlated Subquery Specialist",
+              "model": "glm-5p3",
+              "requested_model": "auto",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 2108,
+              "verify_ms": 20,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "SELECT a.account_id, a.tier, a.region, CAST((SELECT SUM(CAST(i.amount_usd AS DECIMAL(18, 2)) * 100) FROM invoices i WHERE i.account_id = a.account_id AND i.status = 'paid') AS BIGINT) AS paid_invoice_cents, CAST((SELECT SUM(CAST(c.amount_usd AS DECIMAL(18, 2)) * 100) FROM credits c WHERE c.account_id = a.account_id) AS BIGINT) AS credit_cents FROM accounts a",
+              "error": null
+            }
+          ],
+          "wall_ms": 2189,
+          "sum_lane_ms": 6497,
+          "first_pass_ms": 1444,
+          "round1_passed_lanes": 3,
+          "model": "glm-5p3"
+        }
+      }
+    },
+    "ad_roas": {
+      "roas_double_fanout": {
+        "initial_mismatch_count": 570,
+        "race": {
+          "status": "verified",
+          "note": "Recorded replay from the measured 4-lane race benchmark",
+          "final_sql": "WITH spend_agg AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend\n  GROUP BY campaign_id\n),\nrevenue_agg AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions\n  GROUP BY campaign_id\n)\nSELECT c.campaign_id,\n       c.channel,\n       s.spend_cents,\n       v.revenue_cents\nFROM campaigns c\nLEFT JOIN spend_agg s ON s.campaign_id = c.campaign_id\nLEFT JOIN revenue_agg v ON v.campaign_id = c.campaign_id",
+          "winning_lane": 1,
+          "winning_round": 1,
+          "rounds": [
+            {
+              "round": 1,
+              "lane": 1,
+              "strategy": "CTE Pre-Aggregation Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1158,
+              "verify_ms": 7,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH spend_agg AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend\n  GROUP BY campaign_id\n),\nrevenue_agg AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions\n  GROUP BY campaign_id\n)\nSELECT c.campaign_id,\n       c.channel,\n       s.spend_cents,\n       v.revenue_cents\nFROM campaigns c\nLEFT JOIN spend_agg s ON s.campaign_id = c.campaign_id\nLEFT JOIN revenue_agg v ON v.campaign_id = c.campaign_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 2,
+              "strategy": "Filter & NULL-Preservation Specialist",
+              "model": "glm-5p3",
+              "requested_model": "glm-5p3",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 1632,
+              "verify_ms": 9,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH spend AS (SELECT campaign_id, CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents FROM ad_spend GROUP BY campaign_id), rev AS (SELECT campaign_id, CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents FROM conversions GROUP BY campaign_id) SELECT c.campaign_id, c.channel, s.spend_cents, r.revenue_cents FROM campaigns c LEFT JOIN spend s ON s.campaign_id = c.campaign_id LEFT JOIN rev r ON r.campaign_id = c.campaign_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 3,
+              "strategy": "Minimal-Diff Surgical Rewrite",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1194,
+              "verify_ms": 13,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "SELECT c.campaign_id, c.channel,\n       s.spend_cents,\n       v.revenue_cents\nFROM campaigns c\nLEFT JOIN (\n    SELECT campaign_id,\n           CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n    FROM ad_spend\n    GROUP BY campaign_id\n) s ON s.campaign_id = c.campaign_id\nLEFT JOIN (\n    SELECT campaign_id,\n           CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n    FROM conversions\n    GROUP BY campaign_id\n) v ON v.campaign_id = c.campaign_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 4,
+              "strategy": "Derived-Table / Correlated Subquery Specialist",
+              "model": "glm-5p3",
+              "requested_model": "auto",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 2427,
+              "verify_ms": 15,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "SELECT c.campaign_id, c.channel, CAST((SELECT SUM(CAST(s.spend_usd AS DECIMAL(18, 2)) * 100) FROM ad_spend s WHERE s.campaign_id = c.campaign_id) AS BIGINT) AS spend_cents, CAST((SELECT SUM(CAST(v.revenue_usd AS DECIMAL(18, 2)) * 100) FROM conversions v WHERE v.campaign_id = c.campaign_id) AS BIGINT) AS revenue_cents FROM campaigns c",
+              "error": null
+            }
+          ],
+          "wall_ms": 2494,
+          "sum_lane_ms": 6411,
+          "first_pass_ms": 1158,
+          "round1_passed_lanes": 4,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
+        }
+      },
+      "roas_inner_join_conversions": {
+        "initial_mismatch_count": 88,
+        "race": {
+          "status": "verified",
+          "note": "Recorded replay from the measured 4-lane race benchmark",
+          "final_sql": "WITH sp AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend GROUP BY campaign_id\n),\ncv AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions GROUP BY campaign_id\n)\nSELECT c.campaign_id, c.channel, sp.spend_cents, cv.revenue_cents\nFROM campaigns c\nLEFT JOIN sp ON sp.campaign_id = c.campaign_id\nLEFT JOIN cv ON cv.campaign_id = c.campaign_id",
+          "winning_lane": 3,
+          "winning_round": 1,
+          "rounds": [
+            {
+              "round": 1,
+              "lane": 1,
+              "strategy": "CTE Pre-Aggregation Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1351,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
+              "failed_checks": [],
+              "sql": null,
+              "error": "invalid"
+            },
+            {
+              "round": 1,
+              "lane": 2,
+              "strategy": "Filter & NULL-Preservation Specialist",
+              "model": "glm-5p3",
+              "requested_model": "glm-5p3",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 2052,
+              "verify_ms": 9,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH sp AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend GROUP BY campaign_id\n),\ncv AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions GROUP BY campaign_id\n)\nSELECT c.campaign_id, c.channel, sp.spend_cents, cv.revenue_cents\nFROM campaigns c\nLEFT JOIN sp ON sp.campaign_id = c.campaign_id\nLEFT JOIN cv ON cv.campaign_id = c.campaign_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 3,
+              "strategy": "Minimal-Diff Surgical Rewrite",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1348,
+              "verify_ms": 10,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "WITH sp AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend GROUP BY campaign_id\n),\ncv AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions GROUP BY campaign_id\n)\nSELECT c.campaign_id, c.channel, sp.spend_cents, cv.revenue_cents\nFROM campaigns c\nLEFT JOIN sp ON sp.campaign_id = c.campaign_id\nLEFT JOIN cv ON cv.campaign_id = c.campaign_id",
+              "error": null
+            },
+            {
+              "round": 1,
+              "lane": 4,
+              "strategy": "Derived-Table / Correlated Subquery Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "auto",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1579,
+              "verify_ms": 14,
+              "passed": true,
+              "mismatch_count": 0,
+              "failed_checks": [],
+              "sql": "SELECT c.campaign_id, c.channel, (SELECT CAST(SUM(CAST(s.spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM ad_spend s WHERE s.campaign_id = c.campaign_id) AS spend_cents, (SELECT CAST(SUM(CAST(v.revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM conversions v WHERE v.campaign_id = c.campaign_id) AS revenue_cents FROM campaigns c",
+              "error": null
+            }
+          ],
+          "wall_ms": 2101,
+          "sum_lane_ms": 6330,
+          "first_pass_ms": 1348,
+          "round1_passed_lanes": 3,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
+        }
+      },
+      "roas_sum_distinct_spend": {
+        "initial_mismatch_count": 58,
+        "race": {
+          "status": "verified",
+          "note": "Recorded replay from the measured 4-lane race benchmark",
+          "final_sql": "SELECT c.campaign_id, c.channel, (SELECT CAST(SUM(CAST(s.spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM ad_spend s WHERE s.campaign_id = c.campaign_id) AS spend_cents, (SELECT CAST(SUM(CAST(v.revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM conversions v WHERE v.campaign_id = c.campaign_id) AS revenue_cents FROM campaigns c",
+          "winning_lane": 4,
+          "winning_round": 1,
+          "rounds": [
+            {
+              "round": 1,
+              "lane": 1,
+              "strategy": "CTE Pre-Aggregation Specialist",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
+              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1283,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
+              "failed_checks": [],
+              "sql": null,
+              "error": "invalid"
+            },
+            {
+              "round": 1,
+              "lane": 2,
+              "strategy": "Filter & NULL-Preservation Specialist",
+              "model": "glm-5p3",
+              "requested_model": "glm-5p3",
+              "served_model": "glm-5p3",
+              "elapsed_ms": 1763,
               "verify_ms": 10,
               "passed": true,
               "mismatch_count": 0,
@@ -348,13 +437,13 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 8488,
-              "verify_ms": 6,
-              "passed": true,
-              "mismatch_count": 0,
+              "elapsed_ms": 1738,
+              "verify_ms": 0,
+              "passed": false,
+              "mismatch_count": null,
               "failed_checks": [],
-              "sql": "WITH sp AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(spend_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS spend_cents\n  FROM ad_spend GROUP BY campaign_id\n),\ncv AS (\n  SELECT campaign_id,\n         CAST(SUM(CAST(revenue_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS revenue_cents\n  FROM conversions GROUP BY campaign_id\n)\nSELECT c.campaign_id, c.channel, sp.spend_cents, cv.revenue_cents\nFROM campaigns c\nLEFT JOIN sp ON sp.campaign_id = c.campaign_id\nLEFT JOIN cv ON cv.campaign_id = c.campaign_id",
-              "error": null
+              "sql": null,
+              "error": "invalid"
             },
             {
               "round": 1,
@@ -363,8 +452,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "auto",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 8686,
-              "verify_ms": 6,
+              "elapsed_ms": 1738,
+              "verify_ms": 13,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -372,82 +461,11 @@
               "error": null
             }
           ],
-          "wall_ms": 9343,
-          "sum_lane_ms": 35080
-        }
-      },
-      "roas_sum_distinct_spend": {
-        "initial_mismatch_count": 58,
-        "race": {
-          "status": "timeout",
-          "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": null,
-          "winning_lane": null,
-          "winning_round": null,
-          "rounds": [
-            {
-              "round": 1,
-              "lane": 1,
-              "strategy": "CTE Pre-Aggregation Specialist",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14009,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 2,
-              "strategy": "Filter & NULL-Preservation Specialist",
-              "model": "glm-5p3",
-              "requested_model": "glm-5p3",
-              "served_model": null,
-              "elapsed_ms": 14009,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 3,
-              "strategy": "Minimal-Diff Surgical Rewrite",
-              "model": "deepseek-v4p1-flash-1214-ultrafast",
-              "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14008,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            },
-            {
-              "round": 1,
-              "lane": 4,
-              "strategy": "Derived-Table / Correlated Subquery Specialist",
-              "model": "auto",
-              "requested_model": "auto",
-              "served_model": null,
-              "elapsed_ms": 14008,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
-              "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
-            }
-          ],
-          "wall_ms": 14140,
-          "sum_lane_ms": 56034
+          "wall_ms": 1802,
+          "sum_lane_ms": 6522,
+          "first_pass_ms": 1738,
+          "round1_passed_lanes": 2,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
         }
       }
     },
@@ -468,8 +486,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 5065,
-              "verify_ms": 6,
+              "elapsed_ms": 967,
+              "verify_ms": 8,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -483,8 +501,8 @@
               "model": "glm-5p3",
               "requested_model": "glm-5p3",
               "served_model": "glm-5p3",
-              "elapsed_ms": 5041,
-              "verify_ms": 7,
+              "elapsed_ms": 1316,
+              "verify_ms": 8,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -498,12 +516,12 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 4698,
-              "verify_ms": 6,
+              "elapsed_ms": 994,
+              "verify_ms": 5,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
-              "sql": "SELECT p.patient_id, p.plan_code,\n       c.approved_claim_cents\nFROM patients p\nLEFT JOIN (\n    SELECT c.patient_id,\n           CAST(SUM(CAST(c.paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\n    FROM claims c\n    WHERE c.status = 'approved'\n    GROUP BY c.patient_id\n) c ON c.patient_id = p.patient_id",
+              "sql": "SELECT p.patient_id, p.plan_code,\n       CAST(SUM(CAST(c.paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\nFROM patients p\nLEFT JOIN claims c ON c.patient_id = p.patient_id AND c.status = 'approved'\nGROUP BY p.patient_id, p.plan_code",
               "error": null
             },
             {
@@ -513,7 +531,7 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "auto",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 4825,
+              "elapsed_ms": 1074,
               "verify_ms": 9,
               "passed": true,
               "mismatch_count": 0,
@@ -522,8 +540,11 @@
               "error": null
             }
           ],
-          "wall_ms": 5320,
-          "sum_lane_ms": 19629
+          "wall_ms": 1358,
+          "sum_lane_ms": 4351,
+          "first_pass_ms": 967,
+          "round1_passed_lanes": 4,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
         }
       },
       "claims_wrong_join_key": {
@@ -542,8 +563,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1246,
-              "verify_ms": 9,
+              "elapsed_ms": 1032,
+              "verify_ms": 7,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -557,12 +578,12 @@
               "model": "glm-5p3",
               "requested_model": "glm-5p3",
               "served_model": "glm-5p3",
-              "elapsed_ms": 1606,
-              "verify_ms": 7,
+              "elapsed_ms": 1307,
+              "verify_ms": 6,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
-              "sql": "SELECT p.patient_id, p.plan_code, CAST(SUM(CAST(c.paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents FROM patients p LEFT JOIN claims c ON c.patient_id = p.patient_id AND c.status = 'approved' GROUP BY p.patient_id, p.plan_code",
+              "sql": "SELECT p.patient_id, p.plan_code,\n       CAST(SUM(CAST(c.paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\nFROM patients p\nLEFT JOIN claims c\n  ON c.patient_id = p.patient_id AND c.status = 'approved'\nGROUP BY p.patient_id, p.plan_code",
               "error": null
             },
             {
@@ -572,8 +593,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1304,
-              "verify_ms": 8,
+              "elapsed_ms": 1103,
+              "verify_ms": 5,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -587,8 +608,8 @@
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "auto",
               "served_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "elapsed_ms": 1509,
-              "verify_ms": 8,
+              "elapsed_ms": 1168,
+              "verify_ms": 22,
               "passed": true,
               "mismatch_count": 0,
               "failed_checks": [],
@@ -596,18 +617,21 @@
               "error": null
             }
           ],
-          "wall_ms": 1889,
-          "sum_lane_ms": 5665
+          "wall_ms": 1358,
+          "sum_lane_ms": 4610,
+          "first_pass_ms": 1032,
+          "round1_passed_lanes": 4,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
         }
       },
       "claims_missing_filter_coalesce": {
         "initial_mismatch_count": 382,
         "race": {
-          "status": "timeout",
+          "status": "verified",
           "note": "Recorded replay from the measured 4-lane race benchmark",
-          "final_sql": null,
-          "winning_lane": null,
-          "winning_round": null,
+          "final_sql": "WITH cl AS (\n  SELECT patient_id,\n         CAST(SUM(CAST(paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\n  FROM claims\n  WHERE status = 'approved'\n  GROUP BY patient_id\n)\nSELECT p.patient_id, p.plan_code, cl.approved_claim_cents\nFROM patients p\nLEFT JOIN cl ON cl.patient_id = p.patient_id",
+          "winning_lane": 3,
+          "winning_round": 1,
           "rounds": [
             {
               "round": 1,
@@ -615,14 +639,14 @@
               "strategy": "CTE Pre-Aggregation Specialist",
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14025,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1917,
+              "verify_ms": 7,
+              "passed": true,
+              "mismatch_count": 0,
               "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
+              "sql": "WITH cl AS (\n  SELECT patient_id,\n         CAST(SUM(CAST(paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\n  FROM claims\n  WHERE status = 'approved'\n  GROUP BY patient_id\n)\nSELECT p.patient_id,\n       p.plan_code,\n       cl.approved_claim_cents\nFROM patients p\nLEFT JOIN cl ON cl.patient_id = p.patient_id",
+              "error": null
             },
             {
               "round": 1,
@@ -630,14 +654,14 @@
               "strategy": "Filter & NULL-Preservation Specialist",
               "model": "glm-5p3",
               "requested_model": "glm-5p3",
-              "served_model": null,
-              "elapsed_ms": 14025,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
+              "served_model": "glm-5p3",
+              "elapsed_ms": 1915,
+              "verify_ms": 7,
+              "passed": true,
+              "mismatch_count": 0,
               "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
+              "sql": "WITH cl AS (\n  SELECT patient_id,\n         CAST(SUM(CAST(paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\n  FROM claims\n  WHERE status = 'approved'\n  GROUP BY patient_id\n)\nSELECT p.patient_id, p.plan_code, cl.approved_claim_cents\nFROM patients p\nLEFT JOIN cl ON cl.patient_id = p.patient_id",
+              "error": null
             },
             {
               "round": 1,
@@ -645,33 +669,36 @@
               "strategy": "Minimal-Diff Surgical Rewrite",
               "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "deepseek-v4p1-flash-1214-ultrafast",
-              "served_model": null,
-              "elapsed_ms": 14023,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1092,
+              "verify_ms": 6,
+              "passed": true,
+              "mismatch_count": 0,
               "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
+              "sql": "WITH cl AS (\n  SELECT patient_id,\n         CAST(SUM(CAST(paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) AS approved_claim_cents\n  FROM claims\n  WHERE status = 'approved'\n  GROUP BY patient_id\n)\nSELECT p.patient_id, p.plan_code, cl.approved_claim_cents\nFROM patients p\nLEFT JOIN cl ON cl.patient_id = p.patient_id",
+              "error": null
             },
             {
               "round": 1,
               "lane": 4,
               "strategy": "Derived-Table / Correlated Subquery Specialist",
-              "model": "auto",
+              "model": "deepseek-v4p1-flash-1214-ultrafast",
               "requested_model": "auto",
-              "served_model": null,
-              "elapsed_ms": 14024,
-              "verify_ms": 0,
-              "passed": false,
-              "mismatch_count": null,
+              "served_model": "deepseek-v4p1-flash-1214-ultrafast",
+              "elapsed_ms": 1156,
+              "verify_ms": 7,
+              "passed": true,
+              "mismatch_count": 0,
               "failed_checks": [],
-              "sql": null,
-              "error": "timeout"
+              "sql": "SELECT p.patient_id, p.plan_code, (SELECT CAST(SUM(CAST(c.paid_usd AS DECIMAL(18, 2)) * 100) AS BIGINT) FROM claims c WHERE c.patient_id = p.patient_id AND c.status = 'approved') AS approved_claim_cents FROM patients p",
+              "error": null
             }
           ],
-          "wall_ms": 14285,
-          "sum_lane_ms": 56097
+          "wall_ms": 1958,
+          "sum_lane_ms": 6080,
+          "first_pass_ms": 1092,
+          "round1_passed_lanes": 4,
+          "model": "deepseek-v4p1-flash-1214-ultrafast"
         }
       }
     }

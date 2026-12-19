@@ -32,6 +32,7 @@ from typing import Any
 from . import advisor, general_benchmarks, general_runs, general_sql, repair_race
 
 ROUNDS = 2
+QUERY_PAUSE_S = 0.5  # brief pause between benchmark queries
 
 EXTRA_QUERIES: dict[str, list[dict[str, str]]] = {
     "saas_arr": [
@@ -244,15 +245,26 @@ def _p90(values: list[int]) -> float | None:
 
 
 async def evaluate(
-    rounds: int = ROUNDS, call_budget: int | None = None, client: Any = None
+    rounds: int = ROUNDS,
+    call_budget: int | None = None,
+    client: Any = None,
+    timeout: float | None = None,
+    pause: float = QUERY_PAUSE_S,
 ) -> dict[str, Any]:
     runs = _runs()
     queries = all_queries()
     started = time.perf_counter()
     entries: list[dict[str, Any]] = []
     calls_used = 0
+    lane_timeout = repair_race.LANE_TIMEOUT_S if timeout is None else timeout
+    own_client = client is None
+    if own_client:
+        # One pooled client for the whole benchmark, shared by all lanes.
+        client = repair_race.shared_client(lane_timeout)
     try:
-        for q in queries:
+        for index, q in enumerate(queries):
+            if index and pause > 0:
+                await asyncio.sleep(pause)
             run = runs[q["domain"]]
             initial = general_sql.check_general_sql(run, q["sql"])
             remaining = None if call_budget is None else call_budget - calls_used
@@ -268,7 +280,9 @@ async def evaluate(
                 continue
             # Up to 4 lanes x `rounds`; with a budget smaller than that, cap rounds.
             allowed = rounds if remaining is None else max(1, min(rounds, remaining // 4 or 1))
-            out = await repair_race.race(run, q["sql"], client=client, max_rounds=allowed)
+            out = await repair_race.race(
+                run, q["sql"], client=client, max_rounds=allowed, timeout=lane_timeout
+            )
             calls_used += len(out.rounds)
             lane1 = next(
                 (r for r in out.rounds if r.round == 1 and r.lane == 1), None
@@ -295,12 +309,15 @@ async def evaluate(
                     "winning_round": out.winning_round,
                     "wall_ms": out.wall_ms,
                     "sum_lane_ms": out.sum_lane_ms,
+                    "first_pass_ms": out.first_pass_ms,
                     "round1_passed_lanes": out.round1_passed_lanes,
                     "rounds": [r.model_dump() for r in out.rounds],
                     "final_sql": out.final_sql,
                 }
             )
     finally:
+        if own_client:
+            await client.aclose()
         for run in runs.values():
             run.close()
 
@@ -325,7 +342,8 @@ async def evaluate(
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": "live",
         "rounds_allowed": rounds,
-        "lane_timeout_seconds": repair_race.LANE_TIMEOUT_S,
+        "lane_timeout_seconds": lane_timeout,
+        "query_pause_seconds": pause,
         "call_budget": call_budget,
         "lanes": [
             {"lane": lane["lane"], "strategy": lane["strategy"], "model": lane["model"]}
@@ -342,6 +360,9 @@ async def evaluate(
             "round1_wins": round1,
             "round2_recoveries": round2,
             "false_passes": sum(1 for e in done if e["false_pass"]),
+            "median_first_pass_ms": _median(
+                [e["first_pass_ms"] for e in done if e.get("first_pass_ms") is not None]
+            ),
             "median_wall_ms": _median(walls),
             "p90_wall_ms": _p90(walls),
             "median_sequential_ms": _median(seqs),
@@ -377,6 +398,19 @@ def recorded_from_eval(results: dict[str, Any]) -> dict[str, Any]:
                     "rounds": entry["rounds"],
                     "wall_ms": entry.get("wall_ms"),
                     "sum_lane_ms": entry.get("sum_lane_ms"),
+                    "first_pass_ms": entry.get("first_pass_ms"),
+                    "round1_passed_lanes": entry.get("round1_passed_lanes"),
+                    # The winner is the fastest passing lane of the winning round.
+                    "model": next(
+                        (
+                            r.get("model")
+                            for r in entry["rounds"]
+                            if r.get("passed")
+                            and r.get("round") == entry.get("winning_round")
+                            and r.get("lane") == entry.get("winning_lane")
+                        ),
+                        None,
+                    ),
                 },
             }
     return {
@@ -402,6 +436,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--recorded", type=Path, default=Path("../web/src/recordedRace.json"))
     parser.add_argument("--rounds", type=int, default=ROUNDS)
     parser.add_argument("--call-budget", type=int, default=None)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help=f"per-lane timeout in seconds (default {repair_race.LANE_TIMEOUT_S:g})",
+    )
+    parser.add_argument(
+        "--pause", type=float, default=QUERY_PAUSE_S, help="pause between queries in seconds"
+    )
     args = parser.parse_args(argv)
 
     if args.dry_run:
@@ -409,7 +452,9 @@ def main(argv: list[str] | None = None) -> int:
     if advisor.load_api_key() is None:
         print("error: FIREWORKS_API_KEY is not configured; nothing was called", file=sys.stderr)
         return 2
-    results = asyncio.run(evaluate(rounds=args.rounds, call_budget=args.call_budget))
+    results = asyncio.run(
+        evaluate(rounds=args.rounds, call_budget=args.call_budget, timeout=args.timeout, pause=args.pause)
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     recorded = recorded_from_eval(results)
