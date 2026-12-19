@@ -195,3 +195,8 @@ class SqlPreset(BaseModel):
     label: str
     why: str
     sql: str
+
+
+class RepairSqlRequest(BaseModel):
+    sql: str = Field(max_length=40_000)
+    consent: bool = False

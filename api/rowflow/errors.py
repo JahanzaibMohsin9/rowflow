@@ -47,3 +47,10 @@ class RunBlocked(RowFlowError):
 
     status_code = 409
     code = "run_blocked"
+
+
+class RateLimited(RowFlowError):
+    """Per-IP limit in public-demo mode: 429."""
+
+    status_code = 429
+    code = "rate_limited"

@@ -18,8 +18,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import advisor, benchmark, custom_sql, exports, pipeline, reports, settings
-from .errors import InvalidInput, RowFlowError, RunBlocked, TooLarge
+from . import (
+    advisor,
+    benchmark,
+    custom_sql,
+    exports,
+    pipeline,
+    ratelimit,
+    repair_sql,
+    reports,
+    settings,
+)
+from .errors import InvalidInput, RateLimited, RowFlowError, RunBlocked, TooLarge
 from .ingestion import MAX_FILE_BYTES, preview_columns, preview_mapping
 from .money import CURRENCIES, DEFAULT_CURRENCY
 from .runs import RunStore
@@ -32,6 +42,7 @@ from .schemas import (
     FilterName,
     MappingPreview,
     OrdersPage,
+    RepairSqlRequest,
     RunCreated,
     SqlPreset,
     StrategyKey,
@@ -48,6 +59,13 @@ store = RunStore(
     ttl_seconds=settings.LIMITS["idle_seconds"], max_runs=settings.LIMITS["max_runs"]
 )
 UPLOAD_PATHS = ("/api/runs", "/api/runs/preview")
+# Public-demo guardrails (never applied in local mode): per-IP sliding windows.
+repair_limiter = ratelimit.RateLimiter(limit=3, window_seconds=10 * 60)
+advice_limiter = ratelimit.RateLimiter(limit=10, window_seconds=10 * 60)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 @app.middleware("http")
@@ -255,8 +273,13 @@ def get_order(run_id: str, key: str) -> TraceOut:
 
 
 @app.post("/api/runs/{run_id}/compare", response_model=CompareOut)
-async def compare(run_id: str, body: CompareRequest) -> CompareOut:
+async def compare(run_id: str, body: CompareRequest, request: Request) -> CompareOut:
     run = store.get(run_id)
+    if body.advice and settings.PUBLIC_DEMO and not advice_limiter.allow(_client_ip(request)):
+        raise RateLimited(
+            "Too many advice requests from this address; try again later",
+            retry_after_seconds=advice_limiter.window,
+        )
     if run.blocked == "orphan_children":
         raise RunBlocked(
             "Verification is blocked: child rows reference orders that are not in the orders file",
@@ -310,6 +333,45 @@ async def compare(run_id: str, body: CompareRequest) -> CompareOut:
 def sql_presets() -> list[SqlPreset]:
     """Realistic broken analyst queries for the custom SQL tester."""
     return [SqlPreset(**preset) for preset in custom_sql.PRESETS]
+
+
+@app.post("/api/runs/{run_id}/repair-sql", response_model=repair_sql.RepairOut)
+async def repair_sql_route(
+    run_id: str, body: RepairSqlRequest, request: Request
+) -> repair_sql.RepairOut:
+    """Counterexample-guided SQL repair. Opt-in (consent flag), quota reserved
+    atomically before any await, and the model's candidates are judged only by
+    the sandboxed independent oracle in custom_sql.check_custom_sql()."""
+    run = store.get(run_id)
+    if run.blocked == "orphan_children":
+        raise RunBlocked(
+            "Verification is blocked: child rows reference orders that are not in the orders file",
+            reason=run.blocked,
+        )
+    if not body.consent:
+        raise InvalidInput(
+            "consent is required to send the SQL and anonymized failure shapes to Fireworks",
+            field="consent",
+        )
+    custom_sql.validate_sql(body.sql)  # refuse unsafe SQL before any quota or call
+    if settings.PUBLIC_DEMO and not repair_limiter.allow(_client_ip(request)):
+        raise RateLimited(
+            "Too many repair requests from this address; try again later",
+            retry_after_seconds=repair_limiter.window,
+        )
+    with run.lock:
+        if run.repair_calls >= repair_sql.PER_RUN_LIMIT:
+            return repair_sql.RepairOut(
+                status="rate_limited",
+                note=f"Repair limit reached for this run ({repair_sql.PER_RUN_LIMIT} requests)",
+            )
+        if advisor.load_api_key() is None:
+            return repair_sql.RepairOut(
+                status="unavailable",
+                note="No Fireworks API key configured; the deterministic tester still works",
+            )
+        run.repair_calls += 1
+    return await repair_sql.repair(run, body.sql)
 
 
 @app.post("/api/runs/{run_id}/check-sql", response_model=CustomSqlOut)
