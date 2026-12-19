@@ -195,25 +195,77 @@ def build_request_payload(
     }
 
 
-def extract_sql(text: str) -> str | None:
-    """Pull a single SQL candidate out of the model's reply: JSON {"sql": ...},
-    a ```sql fence, or a bare SELECT/WITH statement."""
-    text = text.strip()
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
+_THINK = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN = re.compile(r"<think\b", re.IGNORECASE)
+_FENCE = re.compile(r"```([^\n`]*)\n?(.*?)```", re.DOTALL)
+
+
+def _clean_sql(candidate: str) -> str | None:
+    """Strip surrounding whitespace and trailing statement terminators.
+    Inner semicolons are left alone so the sandbox can refuse multi-statement
+    candidates itself."""
+    text = candidate.strip()
+    while text.endswith(";"):
+        text = text[:-1].rstrip()
+    return text or None
+
+
+def _json_sql(text: str) -> str | None:
+    """First JSON object anywhere in the text (prose-wrapped or fenced) that
+    carries a non-empty string `sql` key."""
+    decoder = json.JSONDecoder()
+    index = text.find("{")
+    while index != -1:
         try:
-            raw = json.loads(match.group(0))
+            raw, end = decoder.raw_decode(text, index)
         except json.JSONDecodeError:
-            raw = None
-        if isinstance(raw, dict) and isinstance(raw.get("sql"), str) and raw["sql"].strip():
-            return raw["sql"].strip()
-    fence = re.search(r"```(?:sql)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
-    if fence and fence.group(1).strip():
-        return fence.group(1).strip()
-    # Bare statement only when the reply itself starts with SELECT/WITH, so
-    # prose such as "I cannot help with that" is never mistaken for SQL.
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get("sql"), str):
+            cleaned = _clean_sql(raw["sql"])
+            if cleaned:
+                return cleaned
+        index = text.find("{", end)
+    return None
+
+
+def extract_sql(text: str) -> str | None:
+    """Pull a single SQL candidate out of a model reply.
+
+    Handles <think>...</think> reasoning blocks, prose-wrapped JSON, any
+    number of markdown code fences (a ```sql fence is preferred, otherwise
+    the first fence containing SELECT/WITH), bare SELECT/WITH replies and
+    trailing semicolons. Returns None when no SQL is present."""
+    if not isinstance(text, str):
+        return None
+    # 1. Drop reasoning blocks (and anything after an unclosed <think>).
+    text = _THINK.sub(" ", text)
+    unclosed = _THINK_OPEN.search(text)
+    if unclosed:
+        text = text[: unclosed.start()]
+    text = text.strip()
+    if not text:
+        return None
+
+    # 2. A JSON object with a "sql" key (prose-wrapped or inside a fence).
+    from_json = _json_sql(text)
+    if from_json:
+        return from_json
+
+    # 3. Markdown fences: prefer a sql-tagged fence, else the first fence
+    #    whose body looks like a statement.
+    fences = [(m.group(1).strip().lower(), m.group(2)) for m in _FENCE.finditer(text)]
+    for tag, body in fences:
+        if tag.startswith(("sql", "duckdb", "postgres")) and _clean_sql(body):
+            return _clean_sql(body)
+    for _tag, body in fences:
+        if re.match(r"(?is)^\s*(select|with)\b", body.strip()):
+            return _clean_sql(body)
+
+    # 4. Bare statement only when the reply itself starts with SELECT/WITH, so
+    #    prose such as "I cannot help with that" is never mistaken for SQL.
     if re.match(r"(?is)^\s*(select|with)\b", text):
-        return text
+        return _clean_sql(text)
     return None
 
 

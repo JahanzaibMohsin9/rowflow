@@ -343,3 +343,58 @@ def test_public_demo_rate_limits_repair_per_ip(client, monkeypatch):
     finally:
         settings.configure(False)
         main.repair_limiter.reset()
+
+
+# ---------------------------------------------------- extract_sql hardening
+
+
+def test_extract_sql_handles_think_blocks():
+    reply = (
+        "<think>Let me reason: the fan-out comes from joining items. "
+        "Maybe SELECT * FROM wrong_table is tempting, but no.</think>\n"
+        '{"sql": "SELECT a.account_id FROM accounts a;", "explanation": "left join"}'
+    )
+    assert repair_sql.extract_sql(reply) == "SELECT a.account_id FROM accounts a"
+    # A <think> block that itself contains a fence is ignored.
+    reply = "<think>```sql\nSELECT 0\n```</think>\n```sql\nSELECT 1\n```"
+    assert repair_sql.extract_sql(reply) == "SELECT 1"
+    # Unclosed <think> contributes nothing; only the answer before it is kept.
+    assert repair_sql.extract_sql("SELECT 1 FROM accounts <think>SELECT 2") == "SELECT 1 FROM accounts"
+    assert repair_sql.extract_sql("<think>only reasoning, cut off") is None
+
+
+def test_extract_sql_prefers_sql_fence_among_many():
+    reply = (
+        "First a sketch:\n```python\nprint('not sql')\n```\n"
+        "Another note:\n```\njust words\n```\n"
+        "The fix:\n```SQL\nWITH x AS (SELECT 1 AS v)\nSELECT v FROM x;\n```\n"
+        "Done. ```sql\nSELECT 999\n```"
+    )
+    assert repair_sql.extract_sql(reply) == "WITH x AS (SELECT 1 AS v)\nSELECT v FROM x"
+    # Untagged fence containing a statement is used when no sql fence exists.
+    assert repair_sql.extract_sql("Try:\n```\nSELECT 5 FROM t;\n```") == "SELECT 5 FROM t"
+
+
+def test_extract_sql_finds_prose_wrapped_json_with_braces():
+    reply = (
+        "Sure! Here is the corrected query (note the {braces} in my prose):\n"
+        '{"sql": "SELECT \'{\' AS brace, COUNT(*) FROM accounts GROUP BY 1;", '
+        '"explanation": "fix {fan-out}"}\n'
+        "Hope that helps."
+    )
+    assert (
+        repair_sql.extract_sql(reply)
+        == "SELECT '{' AS brace, COUNT(*) FROM accounts GROUP BY 1"
+    )
+    # Two JSON objects: the first with a usable sql wins; one without sql is skipped.
+    reply = '{"note": "no sql here"} then {"sql": "SELECT 7 FROM t;", "explanation": "x"}'
+    assert repair_sql.extract_sql(reply) == "SELECT 7 FROM t"
+
+
+def test_extract_sql_strips_trailing_semicolons_and_keeps_inner_statements():
+    assert repair_sql.extract_sql('{"sql": "SELECT 1;;;"}') == "SELECT 1"
+    assert repair_sql.extract_sql("SELECT 1; DROP TABLE accounts;") == "SELECT 1; DROP TABLE accounts"
+    assert repair_sql.extract_sql("```sql\nSELECT ';' AS s;\n```") == "SELECT ';' AS s"
+    assert repair_sql.extract_sql('{"sql": "   ;  "}') is None
+    assert repair_sql.extract_sql("") is None
+    assert repair_sql.extract_sql("Here is the answer: nothing else.") is None
