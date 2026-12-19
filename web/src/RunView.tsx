@@ -111,7 +111,15 @@ function AdvisoryPanel({ advisory }: { advisory: Advisory }) {
   );
 }
 
-export default function RunView({ run, onReset }: { run: RunCreated; onReset: () => void }) {
+export default function RunView({
+  run,
+  onReset,
+  advisorEnabled = true,
+}: {
+  run: RunCreated;
+  onReset: () => void;
+  advisorEnabled?: boolean;
+}) {
   const [strategy, setStrategy] = useState<StrategyKey>("naive_join");
   const [reports, setReports] = useState<Record<string, StrategyReport>>({
     naive_join: run.baseline,
@@ -382,6 +390,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
         >
           <Terminal size={15} /> Test custom SQL
         </button>
+        {advisorEnabled && (
         <label
           className="consent"
           title="Optional. Sends only aggregate counts to Fireworks when you compare. May incur charges."
@@ -394,6 +403,7 @@ export default function RunView({ run, onReset }: { run: RunCreated; onReset: ()
           />
           <Sparkles size={15} /> Ask Nexus on compare
         </label>
+        )}
         <button
           className="secondary"
           onClick={runCompare}

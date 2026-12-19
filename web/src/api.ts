@@ -2,6 +2,7 @@
 
 import type {
   ApiError,
+  AppConfig,
   CompareResult,
   CustomSqlResult,
   MappingPreview,
@@ -120,6 +121,10 @@ export async function deleteRun(runId: string): Promise<void> {
 
 export const exportUrl = (runId: string, strategy: StrategyKey): string =>
   `/api/runs/${runId}/export?strategy=${strategy}`;
+
+export async function fetchConfig(): Promise<AppConfig> {
+  return unwrap<AppConfig>(await fetch("/api/config"));
+}
 
 export async function fetchSqlPresets(): Promise<SqlPreset[]> {
   return unwrap<SqlPreset[]>(await fetch("/api/sql-presets"));

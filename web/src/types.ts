@@ -172,6 +172,21 @@ export interface ApiError {
   actual_rows?: number;
 }
 
+// Deployment mode and limits from GET /api/config.
+export interface AppConfig {
+  public_demo: boolean;
+  advisor_enabled: boolean;
+  max_file_bytes: number;
+  max_rows_per_table: number;
+}
+
+export const LOCAL_CONFIG: AppConfig = {
+  public_demo: false,
+  advisor_enabled: true,
+  max_file_bytes: 25 * 1024 * 1024,
+  max_rows_per_table: 250_000,
+};
+
 export interface SqlPreset {
   key: string;
   label: string;

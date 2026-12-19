@@ -386,3 +386,11 @@ describe("per-run currency (upgrade 1)", () => {
     expect(screen.queryByText(/R\$/)).toBeNull();
   });
 });
+
+describe("public demo (upgrade 4)", () => {
+  it("hides the paid advisor option when the deployment disables it", () => {
+    render(<RunView run={run} onReset={() => undefined} advisorEnabled={false} />);
+    expect(screen.queryByText(/Ask Nexus on compare/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Compare all strategies/ })).toBeTruthy();
+  });
+});

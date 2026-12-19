@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleHelp, Upload, X, Loader2 } from "lucide-react";
-import { fetchSample, deleteRun } from "./api";
+import { fetchConfig, fetchSample, deleteRun } from "./api";
 import SampleView, { type Sample } from "./SampleView";
 import ImportView from "./ImportView";
 import RunView from "./RunView";
-import type { RunCreated } from "./types";
+import { LOCAL_CONFIG, type AppConfig, type RunCreated } from "./types";
 
 export default function App() {
   const [sample, setSample] = useState<Sample | null>(null);
   const [failed, setFailed] = useState(false);
   const [importing, setImporting] = useState(false);
   const [run, setRun] = useState<RunCreated | null>(null);
+  const [config, setConfig] = useState<AppConfig>(LOCAL_CONFIG);
   const guide = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     fetchSample<Sample>()
       .then(setSample)
       .catch(() => setFailed(true));
+    // Older or offline APIs simply keep the local defaults.
+    fetchConfig()
+      .then(setConfig)
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -54,7 +59,7 @@ export default function App() {
           </div>
           <span className="local">
             <i />
-            Local workspace
+            {config.public_demo ? "Public demo" : "Local workspace"}
           </span>
           <button
             className="help"
@@ -110,13 +115,15 @@ export default function App() {
             </li>
           </ol>
           <p>
-            Files stay local. Optional Nexus advice requires consent and sends only aggregate
-            counts.
+            {config.public_demo
+              ? "Public demo: uploads are processed in server memory, never stored, and expire after a few idle minutes. The model advisor is off."
+              : "Files stay local. Optional Nexus advice requires consent and sends only aggregate counts."}
           </p>
         </article>
       </dialog>
       {importing && (
         <ImportView
+          config={config}
           onBack={() => setImporting(false)}
           onDone={replaceRun}
           onDiscard={run ? () => replaceRun(null) : undefined}
@@ -124,7 +131,12 @@ export default function App() {
       )}
       <div hidden={importing}>
         {run ? (
-          <RunView key={run.run_id} run={run} onReset={openImport} />
+          <RunView
+            key={run.run_id}
+            run={run}
+            onReset={openImport}
+            advisorEnabled={config.advisor_enabled}
+          />
         ) : failed ? (
           <main role="alert" className="limit">
             Start the local API on port 8000.{" "}

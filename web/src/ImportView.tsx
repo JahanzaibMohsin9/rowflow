@@ -20,7 +20,7 @@ import {
   previewMapping,
   type ApiFailure as Failure,
 } from "./api";
-import type { MappingIssue, RunCreated } from "./types";
+import { LOCAL_CONFIG, type AppConfig, type MappingIssue, type RunCreated } from "./types";
 import { CURRENCIES, currencySymbol, fmtInt } from "./format";
 
 type Slot = "orders" | "items" | "payments";
@@ -58,8 +58,6 @@ const SLOTS: { role: Slot; title: string; hint: string; fields: string[] }[] = [
   },
 ];
 
-const MAX_MB = 25;
-const MAX_ROWS = 250_000;
 
 function describeError(error: unknown): string {
   if (error instanceof ApiFailure) {
@@ -79,14 +77,17 @@ function describeError(error: unknown): string {
 }
 
 export default function ImportView({
+  config = LOCAL_CONFIG,
   onBack,
   onDiscard,
   onDone,
 }: {
+  config?: AppConfig;
   onBack: () => void;
   onDiscard?: () => void;
   onDone: (run: RunCreated) => void;
 }) {
+  const maxMb = Math.round((config.max_file_bytes / (1024 * 1024)) * 10) / 10;
   const [picked, setPicked] = useState<Partial<Record<Slot, File>>>({});
   const [mapping, setMapping] = useState<Mapping | null>(null);
   const [headers, setHeaders] = useState<Record<string, string[]>>({});
@@ -100,10 +101,10 @@ export default function ImportView({
 
   function choose(role: Slot, file: File | undefined) {
     if (busy) return;
-    if (file && (!/\.csv$/i.test(file.name) || file.size > MAX_MB * 1024 * 1024)) {
+    if (file && (!/\.csv$/i.test(file.name) || file.size > config.max_file_bytes)) {
       setPicked((p) => ({ ...p, [role]: undefined }));
       setMapping(null);
-      setError("Choose a CSV file up to " + MAX_MB + " MiB.");
+      setError("Choose a CSV file up to " + maxMb + " MiB.");
       return;
     }
     setPicked((p) => ({ ...p, [role]: file }));
@@ -167,7 +168,7 @@ export default function ImportView({
     <main>
       <div className="intro">
         <div>
-          <p className="eyebrow">Local workspace</p>
+          <p className="eyebrow">{config.public_demo ? "Public demo" : "Local workspace"}</p>
           <h1>Import CSVs</h1>
         </div>
         <div className="intro-actions">
@@ -278,8 +279,11 @@ export default function ImportView({
           })}
         </div>
         <p className="foot">
-          Three UTF-8 CSV files with headers, up to {MAX_MB} MiB and {fmtInt(MAX_ROWS)} rows
-          each. Extra columns are ignored. Files never leave this machine.
+          Three UTF-8 CSV files with headers, up to {maxMb} MiB and{" "}
+          {fmtInt(config.max_rows_per_table)} rows each. Extra columns are ignored.{" "}
+          {config.public_demo
+            ? "Public demo: files are processed in server memory, never stored, and expire after a few idle minutes."
+            : "Files never leave this machine."}
         </p>
         {!mapping && (
           <div className="actions">

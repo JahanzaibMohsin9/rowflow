@@ -142,3 +142,24 @@ it("starts the bundled 2,000-order USD benchmark in one click", async () => {
   expect(createBenchmarkRun).toHaveBeenCalledTimes(1);
   expect(previewMapping).not.toHaveBeenCalled();
 });
+
+it("tells public-demo visitors the real limits and where files go", () => {
+  const config = {
+    public_demo: true,
+    advisor_enabled: false,
+    max_file_bytes: 2 * 1024 * 1024,
+    max_rows_per_table: 20_000,
+  };
+  render(<ImportView config={config} onBack={() => undefined} onDone={() => undefined} />);
+  expect(screen.getAllByText("Public demo").length).toBeGreaterThan(0);
+  expect(screen.getByText(/up to 2 MiB and 20,000 rows each/)).toBeTruthy();
+  expect(screen.getByText(/processed in server memory, never stored/)).toBeTruthy();
+  expect(screen.queryByText(/Files never leave this machine/)).toBeNull();
+
+  // A file over the public cap is refused before any upload.
+  const input = document.getElementById("file-orders") as HTMLInputElement;
+  const big = new File(["x"], "orders.csv", { type: "text/csv" });
+  Object.defineProperty(big, "size", { value: 3 * 1024 * 1024 });
+  fireEvent.change(input, { target: { files: [big] } });
+  expect(screen.getByText("Choose a CSV file up to 2 MiB.")).toBeTruthy();
+});
