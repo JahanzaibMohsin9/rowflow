@@ -1,0 +1,24 @@
+{
+  "grain_table": "accounts",
+  "grain_key": "account_id",
+  "metrics": [
+    {
+      "table": "invoices",
+      "key_col": "account_id",
+      "amount_col": "amount_usd",
+      "output_col": "paid_invoice_cents",
+      "filter_col": "status",
+      "filter_value": "paid",
+      "scale": 100
+    },
+    {
+      "table": "credits",
+      "key_col": "account_id",
+      "amount_col": "amount_usd",
+      "output_col": "credit_cents",
+      "scale": 100
+    }
+  ],
+  "passthrough_cols": ["tier", "region"],
+  "detail_tables": ["seats"]
+}

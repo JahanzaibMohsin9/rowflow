@@ -46,3 +46,137 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+
+  selftest:
+    name: CLI, MCP and composite action smoke (offline)
+    runs-on: ubuntu-latest
+    env:
+      FIREWORKS_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.5"
+          enable-cache: true
+      - name: Install locked dependencies
+        working-directory: api
+        run: uv sync --locked --python 3.12
+
+      - name: Dry-run benchmarks (zero model calls)
+        working-directory: api
+        run: |
+          uv run --locked python -m rowflow.eval_race --dry-run
+          uv run --locked python -m rowflow.eval_repair --dry-run
+
+      - name: Console entry point and general-mode CLI
+        working-directory: api
+        run: |
+          uv run --locked rowflow --help
+          uv run --locked rowflow check-general --preset saas_arr
+          uv run --locked rowflow check-general --preset ad_roas --json > /tmp/roas.json
+          uv run --locked python -c "import json; d=json.load(open('/tmp/roas.json')); assert d['passed'] and len(d['presets']) == 3"
+
+      - name: Payment-mode check, export and replay --break-one
+        working-directory: api
+        run: |
+          uv run --locked python -m rowflow.check \
+            --orders fixtures/basic_orders.csv --items fixtures/basic_items.csv \
+            --payments fixtures/basic_payments.csv --export /tmp/basic.zip
+          mkdir -p /tmp/basic-csv
+          cp fixtures/basic_orders.csv /tmp/basic-csv/orders.csv
+          cp fixtures/basic_items.csv /tmp/basic-csv/items.csv
+          cp fixtures/basic_payments.csv /tmp/basic-csv/payments.csv
+          uv run --locked python -m rowflow.replay /tmp/basic.zip /tmp/basic-csv
+          if uv run --locked python -m rowflow.replay /tmp/basic.zip /tmp/basic-csv --break-one; then
+            echo "::error::replay --break-one must fail"; exit 1
+          fi
+
+      - name: General-mode check, export and replay --break-one
+        working-directory: api
+        run: |
+          mkdir -p /tmp/general-csv
+          uv run --locked python - <<'PY'
+          from pathlib import Path
+          from rowflow import general_benchmarks as gb
+          b = gb.generate("saas_arr")
+          for name, data in b.files.items():
+              Path("/tmp/general-csv", name).write_bytes(data)
+          PY
+          GOOD=$(uv run --locked python - <<'PY'
+          print("""WITH inv AS (SELECT account_id, SUM(CAST(amount_usd AS DECIMAL(18,2))*100) AS v FROM invoices WHERE status='paid' GROUP BY account_id),
+          cr AS (SELECT account_id, SUM(CAST(amount_usd AS DECIMAL(18,2))*100) AS v FROM credits GROUP BY account_id)
+          SELECT a.account_id, a.tier, a.region, inv.v AS paid_invoice_cents, cr.v AS credit_cents
+          FROM accounts a LEFT JOIN inv ON inv.account_id=a.account_id LEFT JOIN cr ON cr.account_id=a.account_id""")
+          PY
+          )
+          printf '%s\n' "$GOOD" > /tmp/general-good.sql
+          uv run --locked rowflow check-general --preset saas_arr --query /tmp/general-good.sql --export /tmp/general.zip
+          uv run --locked python -m rowflow.replay /tmp/general.zip /tmp/general-csv
+          if uv run --locked python -m rowflow.replay /tmp/general.zip /tmp/general-csv --break-one; then
+            echo "::error::general replay --break-one must fail"; exit 1
+          fi
+
+      - name: MCP stdio smoke (initialize, tools/list, offline check)
+        working-directory: api
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rowflow_list_benchmarks","arguments":{}}}' \
+            | uv run --locked python -m rowflow.mcp_server > /tmp/mcp.out
+          uv run --locked python - <<'PY'
+          import json
+          lines = [json.loads(l) for l in open("/tmp/mcp.out", encoding="utf-8") if l.strip()]
+          assert [m["id"] for m in lines] == [1, 2, 3], lines
+          tools = [t["name"] for t in lines[1]["result"]["tools"]]
+          assert tools == ["rowflow_list_benchmarks", "rowflow_check_sql", "rowflow_race_repair", "rowflow_export_bundle"], tools
+          payload = json.loads(lines[2]["result"]["content"][0]["text"])
+          assert [d["key"] for d in payload["general"]] == ["saas_arr", "ad_roas", "health_claims"]
+          print("MCP stdio smoke ok")
+          PY
+
+      - name: Composite action — payment mode (pass)
+        id: action-payment
+        uses: ./
+        with:
+          orders: api/fixtures/basic_orders.csv
+          items: api/fixtures/basic_items.csv
+          payments: api/fixtures/basic_payments.csv
+
+      - name: Composite action — general preset mode (pass)
+        id: action-preset
+        uses: ./
+        with:
+          preset: saas_arr
+
+      - name: Composite action — general contract + tables + query (pass, export)
+        id: action-contract
+        uses: ./
+        with:
+          contract: .github/ci-contract.json
+          tables: |
+            accounts=/tmp/general-csv/accounts.csv
+            seats=/tmp/general-csv/seats.csv
+            invoices=/tmp/general-csv/invoices.csv
+            credits=/tmp/general-csv/credits.csv
+          query: /tmp/general-good.sql
+          export-path: /tmp/action-export.zip
+
+      - name: Composite action — drift must fail the step
+        id: action-drift
+        continue-on-error: true
+        uses: ./
+        with:
+          orders: api/fixtures/basic_orders.csv
+          items: api/fixtures/basic_items.csv
+          payments: api/fixtures/basic_payments.csv
+          strategy: naive_join
+
+      - name: Assert the action failed on drift and passed otherwise
+        run: |
+          test "${{ steps.action-payment.outputs.passed }}" = "true"
+          test "${{ steps.action-preset.outputs.passed }}" = "true"
+          test "${{ steps.action-contract.outputs.passed }}" = "true"
+          test "${{ steps.action-drift.outcome }}" = "failure"
+          test -f /tmp/action-export.zip

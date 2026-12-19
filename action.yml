@@ -1,0 +1,132 @@
+name: RowFlow conservation check
+description: >-
+  Verify a payment report or an any-table contract query against RowFlow's
+  independent pre-join oracle, write a Markdown reconciliation summary to the
+  job summary, and fail the workflow when conservation drift is detected.
+  Offline and deterministic: never calls a model.
+
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  # Payment mode: orders / items / payments (CSV paths)
+  orders:
+    description: "Payment mode: orders CSV path"
+    required: false
+    default: ""
+  items:
+    description: "Payment mode: items CSV path"
+    required: false
+    default: ""
+  payments:
+    description: "Payment mode: payments CSV path"
+    required: false
+    default: ""
+  strategy:
+    description: "Payment mode built-in strategy when query is empty (group_children, distinct_amounts, naive_join)"
+    required: false
+    default: "group_children"
+  currency:
+    description: "Payment mode report currency (BRL, USD, EUR, GBP)"
+    required: false
+    default: "BRL"
+  mapping:
+    description: "Payment mode optional JSON column mapping"
+    required: false
+    default: ""
+  # General any-table mode: preset OR contract + tables + query
+  preset:
+    description: "General mode: built-in domain (saas_arr, ad_roas, health_claims). With no query, checks all broken presets."
+    required: false
+    default: ""
+  contract:
+    description: "General mode: path to contract JSON"
+    required: false
+    default: ""
+  tables:
+    description: "General mode: newline-separated name=path.csv entries"
+    required: false
+    default: ""
+  # Shared
+  query:
+    description: "Path to a read-only SELECT .sql file (verified in both modes)"
+    required: false
+    default: ""
+  export-path:
+    description: "Optional path for the verified export zip (written only when checks pass)"
+    required: false
+    default: ""
+
+outputs:
+  passed:
+    description: "true when every conservation check passed"
+    value: ${{ steps.verify.outputs.passed }}
+  exit-code:
+    description: "Exit code of the RowFlow check (0 pass, 1 drift, 2 input error)"
+    value: ${{ steps.verify.outputs.exit_code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v5
+      with:
+        version: "0.13.5"
+        enable-cache: false
+    - id: verify
+      shell: bash
+      env:
+        ROWFLOW_ACTION_PATH: ${{ github.action_path }}
+        RF_ORDERS: ${{ inputs.orders }}
+        RF_ITEMS: ${{ inputs.items }}
+        RF_PAYMENTS: ${{ inputs.payments }}
+        RF_STRATEGY: ${{ inputs.strategy }}
+        RF_CURRENCY: ${{ inputs.currency }}
+        RF_MAPPING: ${{ inputs.mapping }}
+        RF_PRESET: ${{ inputs.preset }}
+        RF_CONTRACT: ${{ inputs.contract }}
+        RF_TABLES: ${{ inputs.tables }}
+        RF_QUERY: ${{ inputs.query }}
+        RF_EXPORT: ${{ inputs.export-path }}
+      run: |
+        set -u
+        API="$ROWFLOW_ACTION_PATH/api"
+        RESULT="$(mktemp)"
+        ARGS=()
+        MODE="payment"
+        if [ -n "$RF_ORDERS" ] && [ -n "$RF_ITEMS" ] && [ -n "$RF_PAYMENTS" ]; then
+          ARGS+=(check --orders "$RF_ORDERS" --items "$RF_ITEMS" --payments "$RF_PAYMENTS"
+                 --strategy "$RF_STRATEGY" --currency "$RF_CURRENCY")
+          [ -n "$RF_MAPPING" ] && ARGS+=(--mapping "$RF_MAPPING")
+          [ -n "$RF_QUERY" ] && ARGS+=(--query "$RF_QUERY")
+          [ -n "$RF_EXPORT" ] && ARGS+=(--export "$RF_EXPORT")
+        else
+          MODE="general"
+          ARGS+=(check-general)
+          if [ -n "$RF_PRESET" ]; then
+            ARGS+=(--preset "$RF_PRESET")
+          else
+            if [ -z "$RF_CONTRACT" ] || [ -z "$RF_TABLES" ] || [ -z "$RF_QUERY" ]; then
+              echo "::error::Provide orders/items/payments (payment mode), or preset, or contract + tables + query (general mode)."
+              exit 2
+            fi
+            ARGS+=(--contract "$RF_CONTRACT")
+            while IFS= read -r line; do
+              [ -z "$line" ] && continue
+              ARGS+=(--table "$line")
+            done <<< "$RF_TABLES"
+            ARGS+=(--query "$RF_QUERY")
+          fi
+          [ -n "$RF_EXPORT" ] && ARGS+=(--export "$RF_EXPORT")
+        fi
+        set +e
+        uv run --locked --project "$API" python -m rowflow.cli "${ARGS[@]}" --json > "$RESULT" 2> "$RESULT.err"
+        RC=$?
+        set -e
+        cat "$RESULT.err" >&2 || true
+        uv run --locked --project "$API" python "$ROWFLOW_ACTION_PATH/.github/action-summary.py" "$RESULT" "$MODE" || true
+        PASSED="false"
+        if [ "$RC" -eq 0 ]; then PASSED="true"; fi
+        echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+        echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
+        exit "$RC"
