@@ -24,8 +24,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app/api
 COPY api/pyproject.toml api/uv.lock ./
-RUN uv sync --locked --no-dev
+# The project is a packaged uv project (console entry point), so the package
+# source must be present before `uv sync` installs it.
 COPY api/rowflow ./rowflow
+RUN uv sync --locked --no-dev
 COPY --from=web /src/web/dist /app/web/dist
 
 RUN useradd --create-home --uid 10001 rowflow
