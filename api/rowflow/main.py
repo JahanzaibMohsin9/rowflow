@@ -526,6 +526,12 @@ async def general_race_repair(
     return result
 
 
+@app.post("/api/general/runs/{run_id}/export")
+def export_general_sql(run_id: str, body: CustomSqlRequest) -> Response:
+    """Send exact SQL in the body to keep literals out of URLs and access logs."""
+    return export_general_run(run_id, body.sql)
+
+
 @app.get("/api/general/runs/{run_id}/export")
 def export_general_run(run_id: str, sql: str | None = None) -> Response:
     """Verified repaired.sql + independent assert_conservation.sql +

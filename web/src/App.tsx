@@ -17,6 +17,7 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState(false);
   const [quickDemo, setQuickDemo] = useState(false);
+  const [visitedTables, setVisitedTables] = useState(false);
   const [mode, setMode] = useState<"payments" | "tables">("payments");
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [importing, run]);
+  }, [importing, run, mode]);
   async function tryBenchmark() {
     setStarting(true);
     setStartError(false);
@@ -88,7 +89,7 @@ export default function App() {
             >
               <GitFork size={14} /> Payment trace
             </button>
-            <button aria-pressed={mode === "tables"} onClick={() => setMode("tables")}>
+            <button aria-pressed={mode === "tables"} onClick={() => { setVisitedTables(true); setMode("tables"); }}>
               <Table2 size={14} /> Any tables &amp; SQL race
             </button>
           </nav>
@@ -138,7 +139,7 @@ export default function App() {
       >
         <article>
           <div className="row">
-            <h2 id="guide-title">How to reconcile payments</h2>
+            <h2 id="guide-title">{mode === "tables" ? "How to check and repair SQL" : "How to reconcile payments"}</h2>
             <button
               className="icon"
               aria-label="Close guide"
@@ -147,7 +148,14 @@ export default function App() {
               <X size={18} />
             </button>
           </div>
-          <ol>
+          {mode === "tables" ? (
+            <ol>
+              <li><b>Pick a report.</b> Start with SaaS B2B ARR or upload two to four CSVs. Choose the table that should have one row per key and the amounts to sum.</li>
+              <li><b>Run oracle check.</b> RowFlow totals each metric directly from the source before any joins, then checks every key in your report.</li>
+              <li><b>Compare repairs.</b> Replay the four recorded candidates on a bundled example. A live race is optional and may use up to eight calls.</li>
+              <li><b>Apply verified SQL.</b> Check the winning query against the active tables. Export the query and its regression check when it passes.</li>
+            </ol>
+          ) : <ol>
             <li>
               <b>Choose your data.</b> Explore five synthetic orders, try the bundled
               2,000-order USD dataset, or import orders, items and payments as CSV files. The
@@ -170,7 +178,7 @@ export default function App() {
               <b>Inspect the evidence.</b> Check missing rows and SQL. After importing, export a
               verified query and regression checks when all checks pass.
             </li>
-          </ol>
+          </ol>}
           <p>
             {config.public_demo
               ? "Public demo: uploads are processed in server memory, never stored, and expire after a few idle minutes. The model advisor is off."
@@ -178,20 +186,20 @@ export default function App() {
           </p>
           <p>
             Live Nexus repair sends the full SQL, including comments and literals, plus the
-            schema and failure details. Remove sensitive text first. Recorded replay uses no
+            schema, any filter values and failure details. Remove sensitive text first. Recorded replay uses no
             model calls.
           </p>
         </article>
       </dialog>
-      {mode === "tables" && <AnyTablesView />}
-      {mode === "payments" && importing && (
+      {visitedTables && <div hidden={mode !== "tables"}><AnyTablesView /></div>}
+      {importing && <div hidden={mode !== "payments"}>
         <ImportView
           config={config}
           onBack={() => setImporting(false)}
           onDone={replaceRun}
           onDiscard={run ? () => replaceRun(null) : undefined}
         />
-      )}
+      </div>}
       <div hidden={importing || mode === "tables"}>
         {run ? (
           <RunView
@@ -203,7 +211,7 @@ export default function App() {
           />
         ) : failed ? (
           <main role="alert" className="limit">
-            Start the local API on port 8000.{" "}
+            Could not load the sample. Check the API connection and try again.{" "}
             <button className="secondary" onClick={() => location.reload()}>
               Retry
             </button>

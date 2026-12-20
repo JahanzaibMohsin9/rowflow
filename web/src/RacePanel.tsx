@@ -63,6 +63,13 @@ export function diffLines(before: string, after: string): DiffLine[] {
   const b = after.replace(/\r\n/g, "\n").split("\n");
   const n = a.length;
   const m = b.length;
+  // Keep pasted SQL with thousands of blank lines from exhausting browser memory.
+  if (n * m > 1_000_000) {
+    return [
+      ...a.map(text => ({ type: "del" as const, text })),
+      ...b.map(text => ({ type: "add" as const, text })),
+    ];
+  }
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
@@ -91,7 +98,7 @@ export function diffLines(before: string, after: string): DiffLine[] {
 function speedup(result: RaceResult): string | null {
   if (!result.wall_ms || !result.sum_lane_ms) return null;
   const factor = result.sum_lane_ms / result.wall_ms;
-  return factor >= 1.05 ? `${factor.toFixed(1)}× faster than sequential` : "≈ sequential time";
+  return `${factor.toFixed(1)}× lane time / wall time`;
 }
 
 export default function RacePanel({
@@ -99,25 +106,43 @@ export default function RacePanel({
   originalSql,
   onApply,
   applied,
-  exportHref,
+  onExport,
+  busy,
   recorded,
 }: {
   result: RaceResult;
   originalSql: string;
   onApply: (sql: string) => void;
   applied: boolean;
-  exportHref: string | null;
+  onExport?: (sql: string) => void;
+  busy?: boolean;
   recorded?: { date: string | null };
 }) {
   const verified = result.status === "verified" && !!result.final_sql;
+  if (verified && result.winning_lane == null && result.rounds.length === 0) {
+    return (
+      <section className="race-panel" aria-label="4-lane repair race">
+        <p className="race-head good" role="status">
+          <CheckCircle2 size={17} />
+          <b>The query already reconciles. No model calls were needed.</b>
+        </p>
+        {onExport && (
+          <button className="secondary" disabled={busy} onClick={() => onExport(result.final_sql!)}>
+            <Download size={15} /> Export verified bundle
+          </button>
+        )}
+      </section>
+    );
+  }
   const rounds = Array.from(new Set(result.rounds.map((r) => r.round))).sort((x, y) => x - y);
   const speed = speedup(result);
+  const longest = Math.max(1, ...result.rounds.map(r => r.elapsed_ms));
   return (
     <section className="race-panel" aria-label="4-lane repair race">
       {recorded && (
         <p className="recorded-tag">
           <History size={14} /> Recorded replay — measured {recorded.date ?? "earlier"} on the
-          bundled multi-domain benchmarks, not a live call
+          bundled benchmark · no live calls
         </p>
       )}
       <p className={"race-head " + (verified ? "good" : "bad")} role="status">
@@ -127,19 +152,19 @@ export default function RacePanel({
             ? `Lane ${result.winning_lane} wins · oracle-verified in round ${result.winning_round}`
             : `Race ${result.status.replace("_", " ")}`}
         </b>
-        {result.note && <span className="race-note">{result.note}</span>}
+        {!verified && result.note && <span className="race-note">{result.note}</span>}
       </p>
       <div className="race-stats">
         <span>
-          <Timer size={14} /> Parallel wall <b>{fmtInt(result.wall_ms)} ms</b>
+          <Timer size={14} /> Race duration <b>{fmtInt(result.wall_ms)} ms</b>
         </span>
         <span>
-          Sequential lanes <b>{fmtInt(result.sum_lane_ms)} ms</b>
+          Total lane time <b>{fmtInt(result.sum_lane_ms)} ms</b>
         </span>
         {speed && <span className="speed">{speed}</span>}
         {result.first_pass_ms != null && (
           <span>
-            First oracle pass <b>{fmtInt(result.first_pass_ms)} ms</b>
+            Winning response <b>{fmtInt(result.first_pass_ms)} ms</b>
           </span>
         )}
         {result.model && (
@@ -172,12 +197,15 @@ export default function RacePanel({
                     <p className="lane-model" title={`requested ${r.requested_model}`}>
                       {r.served_model || r.model || r.requested_model}
                     </p>
+                    <div className="lane-track" aria-hidden="true">
+                      <div style={{ width: `${100 * r.elapsed_ms / longest}%` }} />
+                    </div>
                     <p className="lane-meta">
                       <span>{fmtInt(r.elapsed_ms)} ms</span>
                       {r.passed ? (
                         <span className="ok">0 mismatches</span>
                       ) : r.error ? (
-                        <span className="bad">{r.error}</span>
+                        <span className="bad">{r.error === "invalid" ? "No candidate" : r.error}</span>
                       ) : (
                         <span className="bad">
                           {r.mismatch_count != null ? `${fmtInt(r.mismatch_count)} wrong` : "failed"}
@@ -214,14 +242,14 @@ export default function RacePanel({
             ))}
           </pre>
           <div className="apply-row">
-            <button className="primary" disabled={applied} onClick={() => onApply(result.final_sql!)}>
+            <button className="primary" disabled={applied || busy} onClick={() => onApply(result.final_sql!)}>
               {applied ? <CheckCircle2 size={15} /> : <Play size={15} />}
               {applied ? "Applied to editor" : "Apply verified SQL"}
             </button>
-            {exportHref && (
-              <a className="secondary" href={exportHref} download="rowflow_general_export.zip">
+            {onExport && (
+              <button className="secondary" disabled={busy} onClick={() => onExport(result.final_sql!)}>
                 <Download size={15} /> Export verified bundle
-              </a>
+              </button>
             )}
           </div>
         </div>

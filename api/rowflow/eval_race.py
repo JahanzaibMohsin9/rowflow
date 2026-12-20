@@ -268,7 +268,7 @@ async def evaluate(
             run = runs[q["domain"]]
             initial = general_sql.check_general_sql(run, q["sql"])
             remaining = None if call_budget is None else call_budget - calls_used
-            if remaining is not None and remaining < 1:
+            if remaining is not None and remaining < len(repair_race.LANES):
                 entries.append(
                     {
                         "domain": q["domain"], "key": q["key"], "label": q["label"],
@@ -279,7 +279,7 @@ async def evaluate(
                 )
                 continue
             # Up to 4 lanes x `rounds`; with a budget smaller than that, cap rounds.
-            allowed = rounds if remaining is None else max(1, min(rounds, remaining // 4 or 1))
+            allowed = rounds if remaining is None else min(rounds, remaining // len(repair_race.LANES))
             out = await repair_race.race(
                 run, q["sql"], client=client, max_rounds=allowed, timeout=lane_timeout
             )
@@ -421,6 +421,21 @@ def recorded_from_eval(results: dict[str, Any]) -> dict[str, Any]:
             "benchmarks; shown in the UI as a recorded replay, not a live call."
         ),
         "presets": presets,
+        "benchmark": {
+            "cases": len(results["queries"]),
+            "calls": sum(len(q["rounds"]) for q in results["queries"]),
+            "verified": sum(q["status"] == "verified" for q in results["queries"]),
+            "median_ms": results.get("summary", {}).get("median_wall_ms"),
+            "lane_passes": [
+                sum(
+                    r["passed"]
+                    for q in results["queries"]
+                    for r in q["rounds"]
+                    if r["round"] == 1 and r["lane"] == lane
+                )
+                for lane in range(1, len(repair_race.LANES) + 1)
+            ],
+        } if all(q["status"] != "skipped_budget" for q in results["queries"]) else None,
     }
 
 

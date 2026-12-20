@@ -6,18 +6,22 @@
 
 <sub>Indie Track · Open + Closed (Fireworks Nexus Auto) · 4-Lane Ultra-Fast SQL Repair Race · Live Web UI · CLI · 4-Tool MCP Server · GitHub Action · 400+ Automated Tests</sub>
 
-**The report balances to the cent. Would you publish it?** In the built-in 2,000-order example, source payments total $504,704.59 and so does the report — yet **436 orders appear more than once**. RowFlow computes an independent pre-join integer-cent oracle for **any 2–4 CSV tables** (e-commerce payments, SaaS ARR, marketing ROAS, healthcare claims, or your own exports), catches silent fan-out / NULL / filter bugs key by key, races **4 parallel Fireworks Ultra-Fast repair lanes** judged strictly by that oracle, and exports verified SQL + a repeatable CI assertion.
+**Every order appears exactly once. Both totals are $504,704.59. Would you publish the report?**
 
-| Measured headline proof (reproducible, zero mocks) | Result |
+In RowFlow’s synthetic **Swapped payments** example, 1,952 of 2,000 orders have the wrong amount. Open **Try 2,000 orders → Swapped payments → Run check** and compare orders 0000847 and 0001150. Their errors cancel each other out. **Replay recorded repair** runs a saved Nexus query against the current data and brings the mismatch count to zero.
+
+RowFlow helps an analyst decide whether to publish a SQL report. An independent Python checker adds up raw payments before any joins. It then checks the result from DuckDB, one key at a time. You can define the same checks for one or two amounts across two to four CSV tables.
+
+| What we tested | Result |
 |---|---|
-| **18-query multi-domain 4-lane race** (`docs/race-eval.json`) | Single-shot **11 / 18 (61.1%)** → 4-lane Ultra-Fast race **18 / 18 (100%, +38.9% lift)** · **0 / 18** false passes |
-| **Parallel speed** (`deepseek-v4p1-flash-1214-ultrafast` ×50 · `glm-5p3` ×22) | **1.25 s** median first oracle pass · **2.10 s** wall vs 6.45 s sequential (**3.1× speedup**) · all 4 lanes won |
-| **Scale & silent-bug proof** (Olist 99,441 orders + 2,000-order USD) | Naive join **+R$4.46M** (9,802 orders wrong) · `SUM(DISTINCT)` **−R$17.87k** (282 lost) · `COALESCE` **$0.00** drift (47 unpaid hidden) |
-| **4 ways to adopt** | **Live Web UI** (`rowflow.duckdns.org`) · **CLI** (`rowflow check` / `replay --break-one`) · **4-tool MCP** (`.mcp.json`) · **GitHub Action** (`action.yml`) |
+| [Recorded Fireworks race](docs/race-eval.json) on 18 faulty queries across three synthetic domains | **18/18** had a passing repair. Individual lanes passed **11, 18, 12 and 18** cases, respectively. |
+| Four concurrent requests per query, 72 calls total | **2.10 s** median end-to-end race time, including checks. The winning model response took **1.25 s** at the median. |
+| [Offline replay](api/rowflow/replay_race.py) of the same winners on five additional seeds | **90/90** planted faults detected and **90/90** saved repairs passed. No new inference. |
+| Olist public dataset, 99,441 orders | The naive join overstates payments by **R$4.46M**. Using `SUM(DISTINCT)` understates them by **R$17.87k**. |
 
-![4-lane parallel Fireworks Ultra-Fast SQL repair race: Lanes 1 and 3 fail, Lane 2 passes in 1,768 ms, Lane 4 wins oracle verification in 1,591 ms (3.5x faster than sequential) with verified SQL diff](docs/four-lane-race.png)
+![Recorded SaaS race with two passing repairs and a SQL diff](docs/four-lane-race.png)
 
-<sub>4-lane parallel Fireworks Ultra-Fast repair race on SaaS B2B ARR (`WHERE` on `LEFT JOIN` + fan-out): single-shot Lane 1 fails while parallel Lane 4 wins oracle verification in 1.59 s (3.5× faster than sequential).</sub>
+<sub>In this recorded run, Lane 4 returned a passing candidate in 1.591 s. The full race, including local checks, took 1.902 s.</sub>
 
 Try it live at **[https://rowflow.duckdns.org](https://rowflow.duckdns.org)**, or run the same app in one container or locally: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required for the deterministic oracle, CLI, MCP offline checks, or recorded replays. The header switches between **Payment trace** (orders, items and payments) and **Any tables & SQL race** (any 2–4 tables and the 4-lane parallel repair race).
 
@@ -152,7 +156,7 @@ uv run --locked python -m rowflow.eval_repair --call-budget 20 --out ../demo/liv
 | Median round latency | 1,571.5 ms |
 | Served models (`model: "auto"`) | `deepseek-v4p1-flash-1214-ultrafast` ×7 · `glm-5p3` ×3 |
 
-Every first-round candidate already passed the independent oracle on this benchmark, so no query needed a second round; round-1 and guided pass rates are therefore equal here. The counterexample feedback and round-2 recovery path are covered by mocked tests, not exercised in this live run. The five preset receipts from the same run ship as `web/src/recordedRepair.json` (labelled recorded replay in the UI).
+Every first-round candidate already passed the independent oracle on this benchmark, so no query needed a second round; round-1 and guided pass rates are therefore equal here. The counterexample feedback and round-2 recovery path are covered by mocked tests, not exercised in this live run. Five preset receipts from the same run ship as `web/src/recordedRepair.json` (labelled recorded replay in the UI).
 
 ### How much does order-level verification catch?
 
@@ -172,7 +176,7 @@ uv run --locked python -m rowflow.eval_replay --csv-dir ../data/olist_extracted
 
 [Separate live results](docs/repair-stress.json) on 19 December 2026 captured **three verified answers and three timeouts** in six calls on synthetic data. All six input queries failed the independent check. The shifted payment assignment alone misplaced 1,952 order totals with zero net drift. Nexus repaired that case, the combined refund and deduplication error, and the mismatched sequence join. The window, rounding and refund-sign cases timed out at 12 seconds. A timeout ends that repair. Neither live suite demonstrated improvement from a second round. Results vary with routing and latency.
 
-From `api/`, run `uv run --locked python -m rowflow.eval_repair --stress --dry-run` to verify the faults offline. For a separate paid measurement, use `uv run --locked python -m rowflow.eval_repair --stress --call-budget 6 --out ../demo/stress.json`. The budget includes retry rounds. Stress mode leaves the recorded UI presets unchanged.
+From `api/`, run `uv run --locked python -m rowflow.eval_repair --stress --dry-run` to verify the faults offline. For a separate paid measurement, use `uv run --locked python -m rowflow.eval_repair --stress --call-budget 6 --out ../demo/stress.json`. The budget includes retry rounds. Stress mode leaves the recorded UI presets unchanged. The Swapped payments example uses the separate receipt in `web/src/shiftedPayments.json`.
 
 ## Any tables & SQL race
 
@@ -193,11 +197,7 @@ Three original, deterministic 600-row domains ship as one-click cards (three bro
 | **Marketing ROAS** (`ad_roas`) | campaigns, creatives, ad_spend, conversions | `spend_cents` and `revenue_cents`; preserves `channel` | 4-table double fan-out on two metrics at once, equal spend/conversion rows, campaigns with no conversions |
 | **Healthcare Claims** (`health_claims`) | patients, encounters, procedures, claims | `approved_claim_cents` (`status = 'approved'`); preserves `plan_code` | multi-hop patients → encounters → procedures fan-out colliding with claims, wrong join key, missing filter + COALESCE |
 
-**Launch 4-lane Fireworks Ultra-Fast race** (consent-gated) runs four specialist lanes concurrently through one shared connection pool (25 s timeout each): CTE pre-aggregation (`deepseek-v4p1-flash-1214-ultrafast`), filter & NULL preservation (`glm-5p3`), minimal-diff rewrite (`deepseek-v4p1-flash-1214-ultrafast`) and derived-table / correlated subquery (`auto`). Every candidate is judged only by the oracle; the **fastest oracle-passing lane wins**. If no lane passes round 1, round 2 feeds the best failed candidate's failing checks and up to three anonymized shapes (child-row counts, rounded amounts — never key values or rows) back to all lanes. The receipt shows all four lanes side by side, `WINNER` / `PASS` / `REJECTED BY ORACLE` (or timeout / no usable SQL), parallel wall time vs sequential lane time and speedup, the winning SQL diff, **Apply verified SQL** and **Export verified bundle**. When live lanes are unavailable or rate-limited, a clearly labelled **recorded replay** from `web/src/recordedRace.json` is shown instead.
-
-![4-lane parallel repair race: Lane 4 wins, oracle-verified, 3.5x faster than sequential, with the winning SQL diff and Apply/Export actions](docs/four-lane-race.png)
-
-<sub>4-lane race receipt on SaaS B2B ARR: fastest passing lane wins (1,591 ms), 3.5× faster than sequential; this screenshot shows the labelled recorded replay of the measured benchmark, which the UI uses when live lanes are unavailable.</sub>
+**Launch 4-lane Fireworks Ultra-Fast race** (consent-gated) runs four specialist lanes concurrently through one shared connection pool (25 s timeout each): CTE pre-aggregation (`deepseek-v4p1-flash-1214-ultrafast`), filter & NULL preservation (`glm-5p3`), minimal-diff rewrite (`deepseek-v4p1-flash-1214-ultrafast`) and derived-table / correlated subquery (`auto`). Every candidate is judged only by the oracle; the **fastest oracle-passing lane wins**. If no lane passes round 1, round 2 feeds the best failed candidate's failing checks and up to three anonymized shapes (child-row counts, rounded amounts — never key values or rows) back to all lanes. The receipt shows response times, verdicts and a SQL diff. **Apply verified SQL** checks the winning candidate against the current tables. **Export verified bundle** performs another check before creating the archive. When live repair is unavailable, built-in examples have a labelled recorded replay.
 
 **Measured once live** (2026-12-19T20:42:43Z, 72 of a 100-call budget, 25 s lane timeout, 0.5 s pause between queries, `docs/race-eval.json`):
 
@@ -205,20 +205,23 @@ Three original, deterministic 600-row domains ship as one-click cards (three bro
 |---|---:|---:|
 | Oracle-verified queries | 11 / 18 (61.1%) | **18 / 18 (100%)** |
 | Round-1 wins / round-2 recoveries | — | 18 / 0 |
-| False passes (verified SQL that failed an independent re-check) | — | **0** |
+| Winning queries that failed a repeat check on the same input | — | **0** |
 | Median wall time | — | **2,104.5 ms** (p90 2,377 ms) |
-| Median sequential lane time (same calls one after another) | — | 6,454 ms (p90 6,919 ms) → **≈3.1× speedup** |
-| Median latency of the first oracle-passing lane | — | 1,250.5 ms |
-| Model calls · served models | 72 calls | `deepseek-v4p1-flash-1214-ultrafast` ×50 · `glm-5p3` ×22 |
+| Median sum of concurrent model response times | — | 6,454 ms (p90 6,919 ms) |
+| Median model response time of the winning lane | — | 1,250.5 ms |
+| Model calls · served models | 18 of the same calls | 72 calls · `deepseek-v4p1-flash-1214-ultrafast` ×50 · `glm-5p3` ×22 |
 | Lanes that won | — | lane 1 ×6 · lane 2 ×1 · lane 3 ×5 · lane 4 ×6 |
 
-Single-shot uses Lane 1's round-1 candidate from the same race, so the comparison costs no extra calls. All 18 queries were verified in round 1 on this run (several individual lane calls returned no usable SQL or failed, but another lane passed); the round-2 counterexample path is covered by mocked tests. Reproduce without a key (dry-run) or measure live (needs `FIREWORKS_API_KEY`, up to 4 lane calls per query per round):
+The baseline is the first lane of the same race. Lanes 2 and 4 each matched the race’s 18/18 result. This run demonstrates candidate selection and parallel execution. It does not establish a quality advantage over the strongest individual lane. The sum of response times measures overlapping work. We did not time a separate sequential run. All winners came from round one, so retry behavior is covered by mocked tests.
+
+Run both checks offline from `api/`. The first runs the original defective SQL. The second reruns those queries and their saved repairs on the original data and five new seeds per domain.
 
 ```sh
-cd api
 uv run --locked python -m rowflow.eval_race --dry-run
-uv run --locked python -m rowflow.eval_race --call-budget 100 --timeout 25
+uv run --locked python -m rowflow.replay_race
 ```
+
+A new live measurement costs credits and replaces the evaluation and replay files by default. To preserve the published results, use separate paths with `uv run --locked python -m rowflow.eval_race --call-budget 100 --timeout 25 --out ../demo/race.json --recorded ../demo/recordedRace.json`.
 
 The **Upload any 2–4 CSVs** card builds the same contract interactively: drop 2–4 CSV files, pick the grain table and key, the metric table / key / amount / optional filter and passthrough columns, then edit the starter SQL, run the oracle check or launch the race. Uploads follow the active deployment limits (25 MiB / 250k rows locally, 2 MiB / 20k rows in public demo); in public demo the race is rate-limited to 3 requests per 10 minutes per IP.
 
@@ -414,8 +417,9 @@ On the Olist sample the cold run took about 2.6 s ingest, 1.0 s reference and 9.
 | `POST /api/general/runs` | Multipart 2–4 CSV `files` + JSON `contract` → 201 general run and oracle summary |
 | `POST /api/general/runs/preset/{key}` | One-click run of `saas_arr`, `ad_roas` or `health_claims` |
 | `POST /api/general/runs/{id}/check-sql` | Verify a read-only `SELECT` key-by-key against the pre-join oracle |
-| `POST /api/general/runs/{id}/race-repair` | Consent-gated 4-lane parallel repair race (`{"sql": "...", "consent": true}`) → per-lane receipts, winner, wall/sequential/first-pass times |
-| `GET /api/general/runs/{id}/export?sql=...` | Zip with verified `repaired.sql`, `assert_conservation.sql`, `reconciliation_report.json` |
+| `POST /api/general/runs/{id}/race-repair` | Consent-gated 4-lane parallel repair race (`{"sql": "...", "consent": true}`) → per-lane receipts, winner, wall time, summed lane times and winning response time |
+| `POST /api/general/runs/{id}/export` | Send `{"sql":"..."}` in the request body to recheck and download the exact query without placing SQL in the URL |
+| `GET /api/general/runs/{id}/export` | Most recent verified query. Zip with verified `repaired.sql`, `assert_conservation.sql`, `reconciliation_report.json` |
 | `DELETE /api/general/runs/{id}` | Discard a general run |
 | `POST /api/runs/demo-benchmark` | Create a run from the bundled deterministic 2,000-order USD benchmark |
 | `GET /api/runs/{id}/orders` | Paged evidence list (`strategy`, `filter=changed\|missing\|all\|equal_payments`, server-side `search` on order IDs, `cursor`, `limit` ≤ 100). `missing` covers orders without item rows **and** orders without payment records; `total` is the filtered count, `mismatch_count` the strategy-wide count |

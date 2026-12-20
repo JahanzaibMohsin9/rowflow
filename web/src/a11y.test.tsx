@@ -331,7 +331,7 @@ describe("accessibility audit", () => {
         originalSql={presetSql}
         onApply={() => undefined}
         applied={false}
-        exportHref="/api/general/runs/grun-1/export?sql=x"
+        onExport={() => undefined}
       />
     );
     audit(container, { requireH1: false });
@@ -341,7 +341,7 @@ describe("accessibility audit", () => {
     const apply = within(panel).getByRole("button", { name: /Apply verified SQL/ });
     apply.focus();
     expect(document.activeElement).toBe(apply);
-    expect(within(panel).getByRole("link", { name: /Export verified bundle/ })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /Export verified bundle/ })).toBeTruthy();
   });
 
   it("race error is announced as an alert", async () => {

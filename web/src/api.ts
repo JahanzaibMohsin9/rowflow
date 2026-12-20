@@ -214,5 +214,20 @@ export async function raceGeneralRepair(
   );
 }
 
-export const generalExportUrl = (runId: string, sql: string): string =>
-  `/api/general/runs/${runId}/export?sql=${encodeURIComponent(sql)}`;
+export async function downloadGeneralExport(runId: string, sql: string): Promise<void> {
+  const response = await fetch(`/api/general/runs/${runId}/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  if (!response.ok) {
+    await unwrap<never>(response);
+    return;
+  }
+  const href = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = "rowflow_general_export.zip";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}

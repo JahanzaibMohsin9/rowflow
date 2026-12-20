@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
-import AnyTablesView from "./AnyTablesView";
+import AnyTablesView, { headerColumns, starterSql } from "./AnyTablesView";
 import RacePanel, { prettySql } from "./RacePanel";
 import type {
   GeneralCheckResult,
@@ -20,6 +20,7 @@ vi.mock("./api", async (importOriginal) => ({
   createGeneralRun: vi.fn(),
   checkGeneralSql: vi.fn(),
   raceGeneralRepair: vi.fn(),
+  downloadGeneralExport: vi.fn(),
 }));
 
 vi.mock("./recordedRace.json", () => ({
@@ -206,16 +207,17 @@ describe("any-table workspace", () => {
     expect(within(panel).getByText("NO USABLE SQL")).toBeTruthy();
     expect(within(panel).getByText("CTE Pre-Aggregation Specialist")).toBeTruthy();
     expect(within(panel).getAllByText("served-auto").length).toBeGreaterThan(0);
-    expect(within(panel).getByText(/faster than sequential/)).toBeTruthy();
+    expect(within(panel).getByText(/lane time \/ wall time/)).toBeTruthy();
     expect(within(panel).getAllByText(/1,591 ms/).length).toBeGreaterThan(0);
     // winning SQL diff marks the removed original line and the added fix
     const diff = within(panel).getByLabelText("Winning SQL diff");
     expect(diff.textContent).toContain("- ");
     expect(diff.textContent).toContain("+ ");
 
-    // Export link carries the verified SQL to the export route
-    const exportLink = within(panel).getByRole("link", { name: /Export verified bundle/ });
-    expect(exportLink.getAttribute("href")).toContain("/api/general/runs/grun-1/export?sql=");
+    const download = within(panel).getByRole("button", { name: /Export verified bundle/ });
+    fireEvent.click(download);
+    await waitFor(() => expect(api.downloadGeneralExport).toHaveBeenCalledWith("grun-1", raceVerified.final_sql));
+    await waitFor(() => expect((download as HTMLButtonElement).disabled).toBe(false));
 
     // Apply verified SQL replaces the editor contents
     fireEvent.click(within(panel).getByRole("button", { name: /Apply verified SQL/ }));
@@ -223,6 +225,8 @@ describe("any-table workspace", () => {
       raceVerified.final_sql
     );
     expect(within(panel).getByRole("button", { name: /Applied to editor/ })).toBeTruthy();
+    expect(diff.textContent).toContain("- SELECT a.account_id");
+    expect(diff.textContent).toContain("+ SELECT a.account_id");
   }
 
   it("falls back to a clearly labelled recorded replay when the race is unavailable", async () => {
@@ -407,7 +411,7 @@ describe("polish sweep", () => {
         originalSql="SELECT a.account_id FROM accounts a"
         onApply={(q) => applied.push(q)}
         applied={false}
-        exportHref="/api/general/runs/grun-1/export?sql=x"
+        onExport={() => undefined}
       />
     );
     const diff = screen.getByLabelText("Winning SQL diff");
@@ -416,4 +420,63 @@ describe("polish sweep", () => {
     fireEvent.click(screen.getByRole("button", { name: /Apply verified SQL/ }));
     expect(applied).toEqual([raw]);
   });
+});
+
+it("handles quoted CSV headers and rejects ambiguous blanks", () => {
+  expect(headerColumns('\uFEFF"id","amount, net","a ""quote"""\r\n001,2,x')).toEqual(
+    ["id", "amount, net", 'a "quote"']
+  );
+  expect(headerColumns("key,,amount\n")).toEqual([]);
+});
+
+it("aggregates both metrics independently and escapes filters in starter SQL", () => {
+  const sql = starterSql({
+    ...contract,
+    metrics: [
+      { ...contract.metrics[0], filter_value: "I'm paid" },
+      { ...contract.metrics[0], table: "credits", output_col: "credit_cents" },
+    ],
+  });
+  expect(sql).toContain('m1.total AS "credit_cents"');
+  expect(sql).toContain('FROM "credits"');
+  expect(sql).toContain("I''m paid");
+  expect(sql.match(/LEFT JOIN/g)).toHaveLength(2);
+});
+
+it("revokes consent after editing and blocks changes during a live request", async () => {
+  await openSaas();
+  const consent = screen.getByRole("checkbox", { name: /Send this SQL/ }) as HTMLInputElement;
+  const editor = screen.getByLabelText("General SQL") as HTMLTextAreaElement;
+  fireEvent.click(consent);
+  fireEvent.change(editor, { target: { value: "SELECT 1" } });
+  expect(consent.checked).toBe(false);
+  fireEvent.click(consent);
+  fireEvent.click(screen.getByRole("button", { name: /Launch 4-lane/ }));
+  expect(editor.readOnly).toBe(true);
+  expect(consent.checked).toBe(false);
+  await screen.findByText(/Lane 4 wins/);
+  expect(editor.readOnly).toBe(false);
+});
+
+it("reports a bad file selection before a run exists", async () => {
+  render(<AnyTablesView />);
+  fireEvent.click(await screen.findByRole("button", { name: /Upload any/ }));
+  fireEvent.change(screen.getByLabelText("Upload CSV files"), {
+    target: { files: Array.from({ length: 5 }, (_, i) => new File(["id"], i + ".csv")) },
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain("2 to 4");
+  expect(createGeneralRun).not.toHaveBeenCalled();
+});
+
+it("never announces a fictitious winner for an already valid query", () => {
+  render(<RacePanel
+    result={{ ...raceVerified, winning_lane: null, winning_round: null, rounds: [] }}
+    originalSql={presetSql}
+    applied={false}
+    onApply={() => undefined}
+    onExport={() => undefined}
+  />);
+  expect(screen.getByRole("status").textContent).toContain("No model calls");
+  expect(screen.queryByText(/Lane null/)).toBeNull();
+  expect(screen.getByRole("button", { name: /Export verified bundle/ })).toBeTruthy();
 });

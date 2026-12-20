@@ -303,6 +303,15 @@ def test_export_requires_a_verified_query(client):
     assert client.get("/api/general/runs/nope/export").status_code == 404
 
 
+def test_post_export_rechecks_exact_sql_without_query_string(client):
+    run = create_tiny(client)
+    path = f"/api/general/runs/{run['run_id']}/export"
+    sql = GOOD + "\n-- example comment"
+    bundle = open_zip(client.post(path, json={"sql": sql}))
+    assert json.loads(bundle.read("reconciliation_report.json"))["sql"] == sql
+    assert client.post(path, json={"sql": BROKEN_COALESCE}).status_code == 409
+
+
 def test_export_bundle_replays_and_catches_breaks(client):
     run = create_tiny(client)
     assert check(client, run["run_id"], GOOD).json()["passed"] is True
@@ -318,7 +327,7 @@ def test_export_bundle_replays_and_catches_breaks(client):
     assert report["totals"]["credit_cents"]["difference"] == 0
     assert "CREATE VIEW reported AS" in repaired
     assert "read_csv('accounts.csv', header = true, all_varchar = true)" in repaired
-    assert "SUM(CAST(CAST(\"amount_usd\" AS DECIMAL(18, 2)) * 100 AS BIGINT))" in assertion
+    assert "SUM(CAST(CAST(\"amount_usd\" AS DECIMAL(32, 13)) * 100 AS BIGINT))" in assertion
     assert "WHERE \"status\" = 'paid'" in assertion
 
     # Replay in a fresh DuckDB: DDL + view from repaired.sql, raw rows from the run.

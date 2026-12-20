@@ -308,3 +308,9 @@ def test_custom_sql_does_not_touch_strategy_results(client):
     before = dict(run.results)
     check(client, rid, preset("sum_distinct"))
     assert run.results == before
+
+def test_ambiguous_amount_aliases_cannot_pass(client):
+    sql = "SELECT order_id, 0 AS PAID_CENTS, SUM(cents) AS paid_cents FROM payments GROUP BY 1"
+    response = check(client, run_id(client), sql)
+    assert response.status_code == 422
+    assert "unique alias" in response.text

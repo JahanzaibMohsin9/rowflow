@@ -411,7 +411,7 @@ def test_evaluate_respects_the_call_budget(monkeypatch):
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)) as c:
-            return await eval_race.evaluate(client=c, call_budget=4, pause=0)
+            return await eval_race.evaluate(client=c, call_budget=6, pause=0)
 
     results = asyncio.run(go())
     s = results["summary"]

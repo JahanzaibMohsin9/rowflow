@@ -116,6 +116,10 @@ def _execute(run: Run, sql: str) -> tuple[list[str], list[tuple], float]:
             timer.start()
             cursor = db.execute(sql)
             columns = [d[0] for d in cursor.description or []]
+            if len({name.lower() for name in columns}) != len(columns):
+                raise InvalidInput(
+                    "Duplicate output column names. Give each column a unique alias.", field="sql"
+                )
             rows = cursor.fetchmany(ROW_CAP + 1)
         except duckdb.InterruptException:
             raise InvalidInput(

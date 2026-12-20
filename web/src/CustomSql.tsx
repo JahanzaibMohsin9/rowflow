@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiFailure, checkSql, fetchSqlPresets, repairSql } from "./api";
+import shifted from "./shiftedPayments.json";
 import recordedFile from "./recordedRepair.json";
 import type {
   CustomSqlResult,
@@ -197,7 +198,10 @@ export default function CustomSql({
   const panel = useRef<HTMLElement>(null);
   const verdict = useRef<HTMLDivElement>(null);
   const pending = busy || repairing;
-  const recorded = active ? RECORDED.presets[active.key]?.repair : undefined;
+  const isShifted = active?.key === shifted.preset.key;
+  const receipt = isShifted ? shifted as unknown as RecordedEntry
+    : active ? RECORDED.presets[active.key] : undefined;
+  const recorded = receipt?.repair;
   const canReplay = recorded?.status === "verified" && !!recorded.final_sql;
   const matches = result?.mismatches ?? [];
 
@@ -209,7 +213,7 @@ export default function CustomSql({
         if (!live) return;
         const demo = list.find((p) => p.key === "group_by_payment_id");
         const first = demo ?? list[0];
-        setPresets(demo ? [demo, ...list.filter((p) => p !== demo)] : list);
+        setPresets(demo ? [demo, shifted.preset, ...list.filter((p) => p !== demo)] : list);
         if (!first || edited.current) return;
         choose(first);
         if (autoCheck && demo) void run(demo.sql);
@@ -514,9 +518,9 @@ export default function CustomSql({
           {showRecorded && recorded && (
             <Receipt
               repair={recorded}
-              recorded={{ date: RECORDED.generated_at }}
+              recorded={{ date: isShifted ? shifted.generated_at : RECORDED.generated_at }}
               before={
-                active ? (RECORDED.presets[active.key]?.initial_mismatch_count ?? null) : null
+                receipt?.initial_mismatch_count ?? null
               }
               pending={pending}
               applied={applied === "recorded"}

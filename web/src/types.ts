@@ -355,6 +355,13 @@ export interface RaceResult {
 }
 
 export interface RecordedRaceFile {
+  benchmark?: {
+    cases: number;
+    verified: number;
+    calls: number;
+    median_ms: number | null;
+    lane_passes: number[];
+  } | null;
   generated_at: string | null;
   source: string;
   note?: string;

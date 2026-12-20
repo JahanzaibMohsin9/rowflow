@@ -43,8 +43,8 @@ def _money(cents: int) -> str:
 # ------------------------------------------------------------------ saas_arr
 
 
-def _saas_arr() -> GeneralBenchmark:
-    rng = random.Random(101)
+def _saas_arr(seed: int | None = None) -> GeneralBenchmark:
+    rng = random.Random(101 if seed is None else seed)
     accounts = [["account_id", "tier", "region"]]
     seats = [["account_id", "seat_id", "role"]]
     invoices = [["account_id", "invoice_id", "amount_usd", "status"]]
@@ -170,8 +170,8 @@ LEFT JOIN cr ON cr.account_id = a.account_id""",
 # ------------------------------------------------------------------ ad_roas
 
 
-def _ad_roas() -> GeneralBenchmark:
-    rng = random.Random(202)
+def _ad_roas(seed: int | None = None) -> GeneralBenchmark:
+    rng = random.Random(202 if seed is None else seed)
     campaigns = [["campaign_id", "channel"]]
     creatives = [["campaign_id", "creative_id", "format"]]
     ad_spend = [["campaign_id", "spend_id", "spend_usd"]]
@@ -286,8 +286,8 @@ LEFT JOIN cv ON cv.campaign_id = c.campaign_id""",
 # ------------------------------------------------------------ health_claims
 
 
-def _health_claims() -> GeneralBenchmark:
-    rng = random.Random(303)
+def _health_claims(seed: int | None = None) -> GeneralBenchmark:
+    rng = random.Random(303 if seed is None else seed)
     patients = [["patient_id", "plan_code"]]
     encounters = [["patient_id", "encounter_id", "dept"]]
     procedures = [["encounter_id", "proc_id", "code"]]
@@ -396,10 +396,10 @@ _BUILDERS = {
 BENCHMARK_KEYS = tuple(_BUILDERS)
 
 
-def generate(key: str) -> GeneralBenchmark:
+def generate(key: str, *, seed: int | None = None) -> GeneralBenchmark:
     if key not in _BUILDERS:
         raise KeyError(key)
-    return _BUILDERS[key]()
+    return _BUILDERS[key](seed)
 
 
 def metadata() -> list[dict[str, Any]]:

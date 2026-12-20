@@ -104,7 +104,7 @@ def check_general_sql(run: GeneralRun, sql: str) -> dict[str, Any]:
         by_key[key] = (merged, parts[0][1])
 
     checks = []
-    extra = sorted(str(k) for k in set(by_key) - set(oracle.keys))
+    extra = sorted(str(k) for k in set(by_key) - set(oracle.keys) if k is not None)
     absent = sorted(set(oracle.keys) - set(by_key))
     null_keys = ["NULL"] if None in by_key else []
     checks.append(
@@ -126,7 +126,7 @@ def check_general_sql(run: GeneralRun, sql: str) -> dict[str, Any]:
     reasons: dict[str, str] = {}
     for key in absent:
         reasons[key] = "grain key missing from the result"
-    for key in extra:
+    for key in extra + null_keys:
         reasons.setdefault(key, "row for a key that is not in the grain table")
     for key in duplicates:
         reasons.setdefault(key, "duplicate result rows for one key")
@@ -199,10 +199,12 @@ def check_general_sql(run: GeneralRun, sql: str) -> dict[str, Any]:
             "difference": cents_json(reported - expected),
         }
 
+    source_keys = set(oracle.keys)
+
     def drift(key: str) -> tuple[int, str]:
         row = by_key.get(key)
         total = 0
-        if row is not None and key in oracle.keys:
+        if row is not None and key in source_keys:
             for out in outputs:
                 total += abs((row[0][out] or 0) - (oracle.metrics[out][key] or 0))
         return (-total, key)
@@ -263,7 +265,7 @@ def _metric_cte(spec, alias: str) -> str:
     return (
         f"{alias} AS (\n"
         f"  SELECT {_quote(spec.key_col)} AS k,\n"
-        f"         SUM(CAST(CAST({_quote(spec.amount_col)} AS DECIMAL(18, 2)) * {spec.scale}"
+        f"         SUM(CAST(CAST({_quote(spec.amount_col)} AS DECIMAL(32, 13)) * {spec.scale}"
         f" AS BIGINT)) AS v\n"
         f"  FROM {_quote(spec.table)}{where}\n"
         f"  GROUP BY {_quote(spec.key_col)}\n"

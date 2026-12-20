@@ -66,6 +66,7 @@ jobs:
         working-directory: api
         run: |
           uv run --locked python -m rowflow.eval_race --dry-run
+          uv run --locked python -m rowflow.replay_race
           uv run --locked python -m rowflow.eval_repair --dry-run
 
       - name: Console entry point and general-mode CLI

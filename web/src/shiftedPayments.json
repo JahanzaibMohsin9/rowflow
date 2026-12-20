@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-12-19T19:55:53Z",
+  "preset": {
+    "key": "shifted_payments",
+    "label": "Swapped payments",
+    "why": "The same orders and the same total, but opposite sort orders pair payments with the wrong IDs.",
+    "sql": "WITH totals AS (\n  SELECT order_id, SUM(cents) AS paid_cents FROM payments GROUP BY order_id\n), keyed AS (\n  SELECT order_id, ROW_NUMBER() OVER (ORDER BY order_id) AS pos FROM totals\n), amounts AS (\n  SELECT paid_cents, ROW_NUMBER() OVER (ORDER BY order_id DESC) AS pos FROM totals\n)\nSELECT o.order_id, a.paid_cents\nFROM orders o LEFT JOIN keyed k USING (order_id) LEFT JOIN amounts a USING (pos)"
+  },
+  "initial_mismatch_count": 1952,
+  "repair": {
+    "status": "verified",
+    "note": "Recorded repair from the six-query stress benchmark",
+    "final_sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+    "rounds": [
+      {
+        "round": 1,
+        "model": "glm-5p3",
+        "elapsed_ms": 9440,
+        "passed": true,
+        "mismatch_count": 0,
+        "failed_checks": [],
+        "sql": "SELECT o.order_id, p.paid_cents, COALESCE(i.item_count, 0) AS item_count, COALESCE(p.payment_count, 0) AS payment_count FROM orders o LEFT JOIN (SELECT order_id, SUM(cents) AS paid_cents, COUNT(*) AS payment_count FROM payments GROUP BY order_id) p ON p.order_id = o.order_id LEFT JOIN (SELECT order_id, COUNT(*) AS item_count FROM items GROUP BY order_id) i ON i.order_id = o.order_id",
+        "error": null
+      }
+    ],
+    "total_elapsed_ms": 9440,
+    "model": "glm-5p3"
+  }
+}

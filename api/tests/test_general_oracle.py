@@ -282,3 +282,11 @@ def test_benchmark_metadata_is_static_and_complete():
         assert len(m["presets"]) == 3
         assert len(m["tables"]) == 4
         assert m["contract"]["grain_table"] in {t["name"] for t in m["tables"]}
+
+def test_scaled_values_cannot_round_silently():
+    from rowflow.general_oracle import _parse_scaled
+
+    for amount in ("1.000000000000000000000000000000000001", "1e9999999", "1e-9999999"):
+        with pytest.raises(InvalidInput):
+            _parse_scaled(amount, 100, "table", "col", 1)
+    assert _parse_scaled("0.0001220703125", 8192, "table", "col", 1) == 1

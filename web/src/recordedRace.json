@@ -702,5 +702,17 @@
         }
       }
     }
+  },
+  "benchmark": {
+    "cases": 18,
+    "calls": 72,
+    "verified": 18,
+    "median_ms": 2104.5,
+    "lane_passes": [
+      11,
+      18,
+      12,
+      18
+    ]
   }
 }

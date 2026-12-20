@@ -22,7 +22,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, Inexact, InvalidOperation, localcontext
 from typing import Any
 
 from . import settings
@@ -359,6 +359,11 @@ def parse_contract(raw: str | dict[str, Any], tables: dict[str, Table]) -> Contr
     passthrough: list[str] = []
     for i, col in enumerate(raw_pass):
         name = _need_column(grain, col, f"passthrough_cols[{i}]")
+        if name in outputs and name != grain_key:
+            raise InvalidInput(
+                "passthrough column collides with a metric output",
+                field="passthrough_cols", column=name,
+            )
         if name == grain_key or name in passthrough:
             raise InvalidInput(
                 "passthrough column repeats the grain key or another column",
@@ -404,8 +409,19 @@ def _parse_scaled(text: str, scale: int, table: str, column: str, row_no: int) -
         raise InvalidInput(
             "amount must be finite", file=table, column=column, row=row_no
         )
-    scaled = value * scale
-    if scaled != scaled.to_integral_value():
+    # Reject excess precision before Decimal context rounding could erase it.
+    if value and value.adjusted() > 18:
+        raise InvalidInput("amount is too large", file=table, column=column, row=row_no)
+    if not value:
+        return 0
+    # 2**13 is the largest power of two allowed by scale <= 10,000.
+    # A representable finite decimal therefore has at most 13 fractional digits.
+    with localcontext() as ctx:
+        ctx.prec = 38
+        ctx.clear_flags()
+        scaled = value * scale
+        inexact = ctx.flags[Inexact]
+    if inexact or scaled != scaled.to_integral_value():
         raise InvalidInput(
             f"amount has more precision than scale {scale} allows",
             file=table, column=column, row=row_no,

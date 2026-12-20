@@ -3,7 +3,7 @@
 // oracle checks, and a consent-gated 4-lane parallel Fireworks repair race.
 // The existing Payment trace workspace is untouched and stays the default.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Database,
@@ -27,7 +27,7 @@ import {
   createGeneralPresetRun,
   createGeneralRun,
   fetchGeneralPresets,
-  generalExportUrl,
+  downloadGeneralExport,
   raceGeneralRepair,
 } from "./api";
 import recordedFile from "./recordedRace.json";
@@ -57,6 +57,46 @@ const DOMAIN_TITLE: Record<string, string> = {
   health_claims: "Healthcare Claims",
 };
 
+const DESCRIPTION: Record<string, string> = {
+  saas_arr: "Check paid invoices and credits per account. Catch missing accounts and repeated amounts.",
+  ad_roas: "Reconcile spend and revenue per campaign when creatives multiply conversion rows.",
+  health_claims: "Keep approved claims per patient accurate across encounters and procedures.",
+};
+const METRIC_LABEL: Record<string, string> = {
+  paid_invoice_cents: "Paid invoices", credit_cents: "Credits", spend_cents: "Ad spend",
+  revenue_cents: "Revenue", approved_claim_cents: "Approved claims",
+};
+const laneNames = ["Pre-aggregation", "Filters & NULLs", "Minimal rewrite", "Subqueries"];
+
+function RaceBenchmark() {
+  const stats = RECORDED.benchmark;
+  if (!stats?.median_ms || !stats.cases) return null;
+  return (
+    <section className="race-evidence" aria-label="Recorded benchmark results">
+      <div>
+        <p className="eyebrow"><History size={14} /> Recorded benchmark · {RECORDED.generated_at?.slice(0, 10)}</p>
+        <h2>{stats.verified}/{stats.cases} <span>queries repaired</span></h2>
+        <p>Four candidates per query. RowFlow checks each one against the source and selects the fastest passing response.</p>
+        <div className="bench-time">
+          <strong>{(stats.median_ms / 1000).toFixed(2)} s</strong> median race
+          <strong>{stats.calls}</strong> model calls
+        </div>
+      </div>
+      <div className="lane-chart">
+        <h3>First-round checks passed by lane</h3>
+        {stats.lane_passes.map((count, i) => (
+          <div key={i}>
+            <span>{i + 1} · {laneNames[i]}</span>
+            <i aria-hidden="true"><em style={{ width: `${100 * count / stats.cases}%` }} /></i>
+            <b>{count}/{stats.cases}</b>
+          </div>
+        ))}
+        <small>Three synthetic datasets · Replay a sample without using credits.</small>
+      </div>
+    </section>
+  );
+}
+
 const RACE_STATUS: Record<string, string> = {
   failed: "did not produce a verified repair",
   unavailable: "advisor unavailable",
@@ -68,12 +108,11 @@ const RACE_STATUS: Record<string, string> = {
 
 function fmtUnits(v: number | string | null | undefined): string {
   if (v === null || v === undefined) return "NULL";
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return String(v);
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(n / 100);
+  const raw = String(v);
+  if (!/^-?\d+$/.test(raw)) return raw;
+  const digits = raw.replace(/^-/, "").padStart(3, "0");
+  const whole = BigInt(digits.slice(0, -2)).toLocaleString("en-US");
+  return `${raw.startsWith("-") ? "-" : ""}${whole}.${digits.slice(-2)}`;
 }
 
 function fmtDrift(v: number | string | null | undefined): string {
@@ -83,29 +122,45 @@ function fmtDrift(v: number | string | null | undefined): string {
   return (n > 0 ? "+" : "") + fmtUnits(v);
 }
 
-function starterSql(contract: GeneralContract): string {
-  const metric = contract.metrics[0];
-  const pass = contract.passthrough_cols.map((c) => `g.${c}`).join(", ");
-  const where = metric.filter_col
-    ? `\n  WHERE ${metric.filter_col} = '${(metric.filter_value ?? "").replace(/'/g, "''")}'`
-    : "";
-  return `WITH agg AS (
-  SELECT ${metric.key_col},
-         SUM(CAST(${metric.amount_col} AS DECIMAL(18, 2)) * ${metric.scale}) AS total
-  FROM ${metric.table}${where}
-  GROUP BY ${metric.key_col}
-)
-SELECT g.${contract.grain_key}${pass ? ", " + pass : ""}, agg.total AS ${metric.output_col}
-FROM ${contract.grain_table} g
-LEFT JOIN agg ON agg.${metric.key_col} = g.${contract.grain_key}`;
+export function starterSql(contract: GeneralContract): string {
+  const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
+  const columns = [contract.grain_key, ...contract.passthrough_cols].map(c => `g.${quote(c)}`);
+  const joins = contract.metrics.map((m, i) => {
+    const filter = m.filter_col
+      ? `\n  WHERE ${quote(m.filter_col)} = '${(m.filter_value ?? "").replaceAll("'", "''")}'`
+      : "";
+    columns.push(`m${i}.total AS ${quote(m.output_col)}`);
+    return `LEFT JOIN (
+  SELECT ${quote(m.key_col)} AS k,
+         SUM(CAST(${quote(m.amount_col)} AS DECIMAL(24, 2)) * ${m.scale}) AS total
+  FROM ${quote(m.table)}${filter}
+  GROUP BY ${quote(m.key_col)}
+) m${i} ON m${i}.k = g.${quote(contract.grain_key)}`;
+  });
+  return `SELECT ${columns.join(", ")}\nFROM ${quote(contract.grain_table)} g\n${joins.join("\n")}`;
 }
 
-function headerColumns(text: string): string[] {
-  const first = text.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] ?? "";
-  return first
-    .split(",")
-    .map((c) => c.trim().replace(/^"|"$/g, ""))
-    .filter(Boolean);
+export function headerColumns(text: string): string[] {
+  const line = text.replace(/^\uFEFF/, "");
+  const columns: string[] = [];
+  let value = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') {
+        value += '"';
+        i++;
+      } else quoted = !quoted;
+    } else if (!quoted && (char === "\r" || char === "\n")) {
+      break;
+    } else if (!quoted && char === ",") {
+      columns.push(value.trim());
+      value = "";
+    } else value += char;
+  }
+  columns.push(value.trim());
+  return quoted || columns.some(c => !c) ? [] : columns;
 }
 
 function describeError(e: unknown): string {
@@ -165,9 +220,39 @@ export default function AnyTablesView() {
   const [raceRecorded, setRaceRecorded] = useState(false);
   const [applied, setApplied] = useState(false);
 
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [originalSql, setOriginalSql] = useState("");
+  const [before, setBefore] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const busy = checking || racing || exporting || creating !== null;
+  const summaryRef = useRef<HTMLElement>(null);
+  const launchRef = useRef<HTMLDivElement>(null);
+  const resultRef = useRef<HTMLElement>(null);
+  const raceRef = useRef<HTMLElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const uploadRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (run) summaryRef.current?.scrollIntoView?.({ block: "start" });
+  }, [run]);
+  useEffect(() => {
+    if (uploadOpen) uploadRef.current?.scrollIntoView?.({ block: "start" });
+  }, [uploadOpen]);
+  useEffect(() => {
+    if (!checkResult) return;
+    const target = checkResult.passed ? resultRef : launchRef;
+    target.current?.scrollIntoView?.({ block: "start" });
+  }, [checkResult]);
+  useEffect(() => {
+    if (raceResult) raceRef.current?.scrollIntoView?.({ block: "start" });
+  }, [raceResult]);
+  useEffect(() => {
+    if (error) alertRef.current?.scrollIntoView?.({ block: "center" });
+  }, [error]);
+
   // Upload form state (client-side header sniffing only; the server
   // sanitizes names and validates everything).
-  const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadTables, setUploadTables] = useState<UploadTable[]>([]);
   const [grainTable, setGrainTable] = useState("");
   const [grainKey, setGrainKey] = useState("");
@@ -197,6 +282,9 @@ export default function AnyTablesView() {
     !applied;
 
   function resetResults() {
+    setConsent(false);
+    setBefore(null);
+    setExpanded(false);
     setCheckResult(null);
     setRaceResult(null);
     setRaceRecorded(false);
@@ -229,18 +317,37 @@ export default function AnyTablesView() {
     resetResults();
   }
 
+  const fileSelection = useRef(0);
   async function sniffFiles(list: FileList | File[]) {
-    const files = Array.from(list).filter((f) => /\.csv$/i.test(f.name)).slice(0, 4);
-    if (files.length < 2) {
+    const selection = ++fileSelection.current;
+    setUploadTables([]);
+    const files = Array.from(list);
+    if (files.length < 2 || files.length > 4 || files.some(f => !/\.csv$/i.test(f.name))) {
       setError("Choose 2 to 4 CSV files.");
       setUploadTables([]);
       return;
     }
     setError(null);
     const tables: UploadTable[] = [];
-    for (const file of files) {
-      const columns = headerColumns(await file.text());
-      tables.push({ file, name: file.name.replace(/\.csv$/i, ""), columns });
+    try {
+      for (const file of files) {
+        const header = await (file.slice ? file.slice(0, 65536) : file).text();
+        if (selection !== fileSelection.current) return;
+        const columns = headerColumns(header);
+        const name = file.name.replace(/\.csv$/i, "");
+        if (!columns.length || new Set(columns).size !== columns.length) {
+          setError(`Check the header in ${file.name}. Each column needs a unique name.`);
+          return;
+        }
+        if (tables.some(t => t.name === name)) {
+          setError("Each file needs a unique name.");
+          return;
+        }
+        tables.push({ file, name, columns });
+      }
+    } catch {
+      if (selection === fileSelection.current) setError("Could not read the CSV headers. Choose the files again.");
+      return;
     }
     setUploadTables(tables);
     const g = tables[0];
@@ -351,10 +458,8 @@ export default function AnyTablesView() {
 
   async function runCheck() {
     if (!run || !sql.trim()) return;
+    resetResults();
     setChecking(true);
-    setError(null);
-    setRaceResult(null);
-    setApplied(false);
     try {
       setCheckResult(await checkGeneralSql(run.run_id, sql));
     } catch (e) {
@@ -367,6 +472,9 @@ export default function AnyTablesView() {
 
   async function runRace() {
     if (!run || !consent || !sql.trim()) return;
+    setConsent(false);
+    setRaceResult(null);
+    setOriginalSql(sql);
     setRacing(true);
     setError(null);
     setRaceRecorded(false);
@@ -374,7 +482,10 @@ export default function AnyTablesView() {
       setRaceResult(await raceGeneralRepair(run.run_id, sql, true));
       setApplied(false);
     } catch (e) {
-      setRaceResult(null);
+      if (recordedEntry) {
+        setRaceResult(recordedEntry.race);
+        setRaceRecorded(true);
+      }
       setError(describeError(e));
     } finally {
       setRacing(false);
@@ -386,7 +497,9 @@ export default function AnyTablesView() {
   function replayRecorded() {
     if (!recordedEntry) return;
     setError(null);
-    setRaceResult(recordedEntry.race);
+    setOriginalSql(sql);
+    setConsent(false);
+    setRaceResult({ ...recordedEntry.race });
     setRaceRecorded(true);
     setApplied(false);
   }
@@ -394,6 +507,13 @@ export default function AnyTablesView() {
   // Applying verified SQL also re-runs the deterministic oracle check so the
   // panel immediately shows 0 keys wrong instead of going blank.
   async function applySql(finalSql: string) {
+    if (showRecorded && recordedEntry) {
+      setRaceResult(recordedEntry.race);
+      setRaceRecorded(true);
+    }
+    setBefore(checkResult?.mismatch_total ?? null);
+    setCheckResult(null);
+    setConsent(false);
     setSql(finalSql);
     setApplied(true);
     setActivePreset(null);
@@ -410,20 +530,31 @@ export default function AnyTablesView() {
     }
   }
 
+  function metricName(name: string) {
+    return domainKey && METRIC_LABEL[name] ? `${METRIC_LABEL[name]} · USD` : name;
+  }
   const gTable = uploadTables.find((t) => t.name === grainTable);
-  const exportHref =
-    run && raceResult?.final_sql ? generalExportUrl(run.run_id, raceResult.final_sql) : null;
+  async function download(candidate: string) {
+    if (!run || busy) return;
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadGeneralExport(run.run_id, candidate);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <main className="limit anytables">
       <div className="intro">
         <div>
-          <p className="eyebrow">Any tables · conservation oracle · parallel repair</p>
-          <h1>Any-table conservation &amp; SQL race</h1>
+          <p className="eyebrow">SQL verification · Fireworks Nexus</p>
+          <h1>Check a report and race four repairs</h1>
           <p className="meta">
-            Any 2–4 tables, one declared contract, key-by-key oracle checks
-            <i />
-            four specialist lanes race, the oracle decides
+            Choose a sample or upload 2–4 tables. Check each result against the source, then compare four SQL fixes.
           </p>
         </div>
       </div>
@@ -436,17 +567,17 @@ export default function AnyTablesView() {
               key={d.key}
               className={"domain-card" + (domainKey === d.key ? " active" : "")}
               aria-pressed={domainKey === d.key}
-              disabled={creating !== null}
+              disabled={busy}
               onClick={() => void openDomain(d.key)}
             >
               <span className="domain-icon">
                 {creating === d.key ? <Loader2 className="spin" size={18} /> : <Icon size={18} />}
               </span>
               <b>{DOMAIN_TITLE[d.key] ?? d.label}</b>
-              <small>{d.description}</small>
+              <small>{DESCRIPTION[d.key] ?? d.description}</small>
               <em>
                 {d.tables.length} tables · {d.contract.metrics.length} metric
-                {d.contract.metrics.length === 1 ? "" : "s"} · 3 broken presets
+                {d.contract.metrics.length === 1 ? "" : "s"} · {d.presets.length} examples
               </em>
             </button>
           );
@@ -454,7 +585,7 @@ export default function AnyTablesView() {
         <button
           className={"domain-card upload" + (uploadOpen ? " active" : "")}
           aria-pressed={uploadOpen}
-          disabled={creating !== null}
+          disabled={busy}
           onClick={() => {
             setUploadOpen((v) => !v);
             setError(null);
@@ -464,18 +595,20 @@ export default function AnyTablesView() {
             <Upload size={18} />
           </span>
           <b>Upload any 2–4 CSVs</b>
-          <small>Pick the grain table, key, metric, optional filter and passthrough columns.</small>
-          <em>arbitrary tables</em>
+          <small>Choose a unique key and up to two amounts. Keep filters and labels intact.</small>
+          <em>Your data · CSV</em>
         </button>
       </section>
+      {!run && !uploadOpen && !domainsError && <RaceBenchmark />}
       {domainsError && (
         <p className="error-box" role="alert">
           Could not load the bundled domains. Check the local API.
         </p>
       )}
 
+      {error && (!run || uploadOpen) && <p ref={alertRef} role="alert" className="error-box">{error}</p>}
       {uploadOpen && (
-        <section className="panel upload-form" aria-label="Upload tables">
+        <section ref={uploadRef} className="panel upload-form" aria-label="Upload tables">
           <div className="row">
             <h2>
               <Table2 size={18} /> Upload any 2–4 CSVs
@@ -483,7 +616,7 @@ export default function AnyTablesView() {
             <button
               className="icon"
               aria-label="Close upload"
-              onClick={() => setUploadOpen(false)}
+              onClick={() => { setUploadOpen(false); setError(null); }}
             >
               <X size={16} />
             </button>
@@ -499,7 +632,7 @@ export default function AnyTablesView() {
             <FileSpreadsheet size={20} />
             <span>
               <b>Drop 2–4 CSV files or choose them</b>
-              <small>First row is the header. Files are processed in memory and expire.</small>
+              <small>Use UTF-8 files with headers and decimal amounts. Files are processed in memory and expire.</small>
             </span>
             <input
               type="file"
@@ -534,7 +667,15 @@ export default function AnyTablesView() {
               </label>
               <label>
                 Grain key
-                <select aria-label="Grain key" value={grainKey} onChange={(e) => setGrainKey(e.target.value)}>
+                <select aria-label="Grain key" value={grainKey} onChange={(e) => {
+                  const key = e.target.value;
+                  setGrainKey(key);
+                  setPassthrough(prev => prev.filter(col => col !== key));
+                  setMetrics(prev => prev.map(m => {
+                    const table = uploadTables.find(t => t.name === m.table);
+                    return table?.columns.includes(key) ? { ...m, keyCol: key } : m;
+                  }));
+                }}>
                   {(gTable?.columns ?? []).map((c) => (
                     <option key={c}>{c}</option>
                   ))}
@@ -659,7 +800,7 @@ export default function AnyTablesView() {
               <div className="actions">
                 <button
                   className="primary"
-                  disabled={creating !== null}
+                  disabled={busy}
                   onClick={() => void createUploaded()}
                 >
                   {creating === "upload" ? (
@@ -675,9 +816,9 @@ export default function AnyTablesView() {
         </section>
       )}
 
-      {run && (
+      {run && !uploadOpen && (
         <>
-          <section className="panel run-summary" aria-label="Run summary">
+          <section ref={summaryRef} className="panel run-summary" aria-label="Run summary">
             <div className="row">
               <h2>
                 <Database size={18} /> {domainKey ? DOMAIN_TITLE[domainKey] ?? domainKey : "Uploaded tables"}
@@ -696,10 +837,16 @@ export default function AnyTablesView() {
               · {fmtInt(run.oracle.fanout_rows)} fan-out rows (max {run.oracle.max_fanout})
               {Object.entries(run.oracle.global_totals).map(([k, v]) => (
                 <span key={k} className="oracle-total">
-                  {k} <b>{fmtUnits(v)}</b>
+                  {metricName(k)} <b>{fmtUnits(v)}</b>
                 </span>
               ))}
             </p>
+            {Object.keys(run.oracle.orphan_rows).length > 0 && (
+              <p className="error-box" role="alert">
+                Some rows have no matching {run.contract.grain_key} and are excluded from the totals.
+                Review {Object.keys(run.oracle.orphan_rows).join(", ")} before relying on this check.
+              </p>
+            )}
           </section>
 
           <section className="panel custom-sql any-sql" aria-label="Any-table SQL editor">
@@ -709,7 +856,7 @@ export default function AnyTablesView() {
                   <button
                     key={p.key}
                     aria-pressed={activePreset === p.key}
-                    disabled={checking || racing}
+                    disabled={busy}
                     onClick={() => choosePreset(p)}
                   >
                     {p.label}
@@ -722,6 +869,7 @@ export default function AnyTablesView() {
             )}
             <textarea
               aria-label="General SQL"
+              readOnly={busy}
               spellCheck={false}
               value={sql}
               rows={Math.min(16, Math.max(6, sql.split("\n").length + 1))}
@@ -734,27 +882,26 @@ export default function AnyTablesView() {
             <div className="actions">
               <button
                 className="primary"
-                disabled={checking || racing || !sql.trim()}
+                disabled={busy || !sql.trim()}
                 onClick={() => void runCheck()}
               >
                 {checking ? <Loader2 className="spin" size={15} /> : <Play size={15} />}
                 {checking ? "Checking keys…" : "Run oracle check"}
               </button>
             </div>
-            <div className="race-launch">
+            <div ref={launchRef} className="race-launch">
               <label className="repair-consent">
                 <input
                   type="checkbox"
                   checked={consent}
-                  disabled={racing}
+                  disabled={busy}
                   onChange={(e) => setConsent(e.target.checked)}
                 />
                 <ShieldCheck size={15} />
                 <span>
-                  Send this SQL, the table schema, the contract and up to 3 anonymized failure
-                  shapes (child-row counts, rounded amounts — never key values or rows) to four
-                  Fireworks lanes. Optional; provider charges may apply. Every lane&apos;s SQL is
-                  judged by the local oracle.
+                  Send this SQL (including comments and literals), schema, filter values and up to
+                  three failure summaries to Fireworks. Remove sensitive text first. A live race may
+                  cost up to eight model calls.
                 </span>
               </label>
               <div className="race-buttons">
@@ -762,7 +909,7 @@ export default function AnyTablesView() {
                   <button
                     type="button"
                     className="secondary replay-recorded"
-                    disabled={racing || checking}
+                    disabled={busy}
                     onClick={replayRecorded}
                   >
                     <History size={15} /> Replay recorded race (0 calls)
@@ -770,7 +917,7 @@ export default function AnyTablesView() {
                 )}
                 <button
                   className="primary race-button"
-                  disabled={!consent || racing || checking || !sql.trim()}
+                  disabled={!consent || busy || !sql.trim()}
                   onClick={() => void runRace()}
                 >
                   {racing ? <Loader2 className="spin" size={15} /> : <Sparkles size={15} />}
@@ -780,14 +927,14 @@ export default function AnyTablesView() {
             </div>
           </section>
 
-          {error && (
-            <p className="error-box" role="alert">
+          {error && !uploadOpen && (
+            <p ref={alertRef} className="error-box" role="alert">
               {error}
             </p>
           )}
 
           {checkResult && (
-            <section className="panel general-result" aria-label="Oracle check result">
+            <section ref={resultRef} className="panel general-result" aria-label="Oracle check result">
               <p className={checkResult.passed ? "verdict good" : "verdict bad"} role="status">
                 {checkResult.passed ? <CheckCircle2 size={17} /> : <TriangleAlert size={17} />}
                 {checkResult.passed
@@ -799,10 +946,19 @@ export default function AnyTablesView() {
                   {fmtInt(checkResult.rows_returned)} rows · {checkResult.elapsed_ms.toFixed(1)} ms
                 </small>
               </p>
+              {checkResult.passed && (
+                <div className="verified-actions">
+                  <strong>{before != null ? `${fmtInt(before)} → 0 mismatches` : "0 mismatches"}</strong>
+                  <span>{fmtInt(run.oracle.keys)} keys verified on these tables</span>
+                  <button className="primary" disabled={busy} onClick={() => void download(sql)}>
+                    {exporting ? "Preparing bundle…" : "Export verified bundle"}
+                  </button>
+                </div>
+              )}
               <div className="metric-grid">
                 {Object.entries(checkResult.totals).map(([name, t]) => (
                   <div key={name} className={Number(t.difference) === 0 ? "metric good" : "metric bad"}>
-                    <span>{name}</span>
+                    <span title={name}>{metricName(name)}</span>
                     <strong>{fmtUnits(t.reported)}</strong>
                     <small>
                       oracle {fmtUnits(t.expected)} · drift {fmtDrift(t.difference)}
@@ -828,22 +984,23 @@ export default function AnyTablesView() {
               {checkResult.mismatches.length > 0 && (
                 <div className="sql-mismatches">
                   <h3>
-                    Worst broken keys{" "}
+                    Keys to review{" "}
                     <small>
-                      {checkResult.mismatches.length < checkResult.mismatch_total
-                        ? `largest ${fmtInt(checkResult.mismatches.length)} of ${fmtInt(
-                            checkResult.mismatch_total,
-                          )}`
-                        : fmtInt(checkResult.mismatch_total)}
+                      {fmtInt(Math.min(expanded ? 50 : 3, checkResult.mismatches.length))} of {fmtInt(checkResult.mismatch_total)}
                     </small>
                   </h3>
-                  {checkResult.mismatches.slice(0, 12).map((m) => (
+                  {checkResult.mismatches.length > 3 && (
+                    <button className="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                      {expanded ? "Show fewer" : `Show ${Math.min(50, checkResult.mismatches.length)} examples`}
+                    </button>
+                  )}
+                  {checkResult.mismatches.slice(0, expanded ? 50 : 3).map((m) => (
                     <div key={String(m.grain_key)} className="general-miss">
                       <b>{m.grain_key ?? "NULL"}</b>
                       <span>{m.reason}</span>
                       {Object.entries(m.metrics).map(([name, v]) => (
                         <small key={name}>
-                          {name}: oracle {fmtUnits(v.expected)} · got {fmtUnits(v.got)} · drift{" "}
+                          {metricName(name)} · oracle {fmtUnits(v.expected)} · got {fmtUnits(v.got)} · drift{" "}
                           <b className="bad">{fmtDrift(v.difference)}</b>
                         </small>
                       ))}
@@ -862,7 +1019,7 @@ export default function AnyTablesView() {
           )}
 
           {raceResult && (
-            <section className="panel race-wrap" aria-label="Race result">
+            <section ref={raceRef} className="panel race-wrap" aria-label="Race result">
               {!raceRecorded && raceResult.status !== "verified" && (
                 <p className="repair-note" role="status">
                   Live race {RACE_STATUS[raceResult.status] ?? raceResult.status}
@@ -872,24 +1029,22 @@ export default function AnyTablesView() {
               {(raceResult.status === "verified" || raceRecorded || !showRecorded) && (
                 <RacePanel
                   result={raceResult}
-                  originalSql={sql}
+                  originalSql={originalSql}
                   onApply={applySql}
                   applied={applied}
-                  exportHref={exportHref}
+                  onExport={applied ? undefined : download}
+                  busy={busy}
                   recorded={raceRecorded ? { date: RECORDED.generated_at } : undefined}
                 />
               )}
               {showRecorded && recordedEntry && (
                 <RacePanel
                   result={recordedEntry.race}
-                  originalSql={sql}
+                  originalSql={originalSql}
                   onApply={applySql}
                   applied={applied}
-                  exportHref={
-                    recordedEntry.race.final_sql
-                      ? generalExportUrl(run.run_id, recordedEntry.race.final_sql)
-                      : null
-                  }
+                  onExport={download}
+                  busy={busy}
                   recorded={{ date: RECORDED.generated_at }}
                 />
               )}
