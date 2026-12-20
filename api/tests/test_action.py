@@ -31,6 +31,15 @@ def test_action_manifest_is_composite_and_exposes_both_modes():
     assert "GITHUB_STEP_SUMMARY" in (ROOT / ".github" / "action-summary.py").read_text(encoding="utf-8")
 
 
+def test_action_preset_branch_forwards_optional_query():
+    text = (ROOT / "action.yml").read_text(encoding="utf-8")
+    start = text.index('if [ -n "$RF_PRESET" ]; then')
+    end = text.index("else", start)
+    preset_branch = text[start:end]
+    assert '--preset "$RF_PRESET"' in preset_branch
+    assert '--query "$RF_QUERY"' in preset_branch
+
+
 def test_summary_formatter_renders_payment_general_and_presets():
     summary = load_summary()
     payment = summary.render(

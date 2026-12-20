@@ -105,6 +105,7 @@ runs:
           ARGS+=(check-general)
           if [ -n "$RF_PRESET" ]; then
             ARGS+=(--preset "$RF_PRESET")
+            [ -n "$RF_QUERY" ] && ARGS+=(--query "$RF_QUERY")
           else
             if [ -z "$RF_CONTRACT" ] || [ -z "$RF_TABLES" ] || [ -z "$RF_QUERY" ]; then
               echo "::error::Provide orders/items/payments (payment mode), or preset, or contract + tables + query (general mode)."

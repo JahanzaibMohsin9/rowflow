@@ -2,13 +2,24 @@
 
 [![CI](https://github.com/JahanzaibMohsin9/rowflow/actions/workflows/ci.yml/badge.svg)](https://github.com/JahanzaibMohsin9/rowflow/actions/workflows/ci.yml)
 
-**Live demo:** [https://rowflow.duckdns.org](https://rowflow.duckdns.org) · **Judging?** Start with [JUDGE.md](JUDGE.md) — the 2-minute walkthrough and measured figures.
+**Live demo:** [https://rowflow.duckdns.org](https://rowflow.duckdns.org) · **Judging?** Start with [JUDGE.md](JUDGE.md) — 2-minute walkthrough and measured benchmarks.
 
-**The report balances to the cent. Would you publish it?** In the supplied example, payments total $504,704.59 and so does the report. But 436 orders appear more than once.
+<sub>Indie Track · Open + Closed (Fireworks Nexus Auto) · 4-Lane Ultra-Fast SQL Repair Race · Live Web UI · CLI · 4-Tool MCP Server · GitHub Action · 400+ Automated Tests</sub>
 
-RowFlow helps finance analysts check order-level payment reports before publishing. It computes an independent total for each order, traces errors to the underlying rows, verifies proposed SQL fixes and exports a repeatable regression check. Select **Try 2,000 orders** to run the example immediately.
+**The report balances to the cent. Would you publish it?** In the built-in 2,000-order example, source payments total $504,704.59 and so does the report — yet **436 orders appear more than once**. RowFlow computes an independent pre-join integer-cent oracle for **any 2–4 CSV tables** (e-commerce payments, SaaS ARR, marketing ROAS, healthcare claims, or your own exports), catches silent fan-out / NULL / filter bugs key by key, races **4 parallel Fireworks Ultra-Fast repair lanes** judged strictly by that oracle, and exports verified SQL + a repeatable CI assertion.
 
-Try it live at **[https://rowflow.duckdns.org](https://rowflow.duckdns.org)**, or run the same app yourself in one container or on your machine: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required and the deterministic path makes no model calls. The header switches between **Payment trace** (orders, items and payments) and **Any tables & SQL race** (any 2–4 tables and a 4-lane parallel repair race).
+| Measured headline proof (reproducible, zero mocks) | Result |
+|---|---|
+| **18-query multi-domain 4-lane race** (`docs/race-eval.json`) | Single-shot **11 / 18 (61.1%)** → 4-lane Ultra-Fast race **18 / 18 (100%, +38.9% lift)** · **0 / 18** false passes |
+| **Parallel speed** (`deepseek-v4p1-flash-1214-ultrafast` ×50 · `glm-5p3` ×22) | **1.25 s** median first oracle pass · **2.10 s** wall vs 6.45 s sequential (**3.1× speedup**) · all 4 lanes won |
+| **Scale & silent-bug proof** (Olist 99,441 orders + 2,000-order USD) | Naive join **+R$4.46M** (9,802 orders wrong) · `SUM(DISTINCT)` **−R$17.87k** (282 lost) · `COALESCE` **$0.00** drift (47 unpaid hidden) |
+| **4 ways to adopt** | **Live Web UI** (`rowflow.duckdns.org`) · **CLI** (`rowflow check` / `replay --break-one`) · **4-tool MCP** (`.mcp.json`) · **GitHub Action** (`action.yml`) |
+
+![4-lane parallel Fireworks Ultra-Fast SQL repair race: Lanes 1 and 3 fail, Lane 2 passes in 1,768 ms, Lane 4 wins oracle verification in 1,591 ms (3.5x faster than sequential) with verified SQL diff](docs/four-lane-race.png)
+
+<sub>4-lane parallel Fireworks Ultra-Fast repair race on SaaS B2B ARR (`WHERE` on `LEFT JOIN` + fan-out): single-shot Lane 1 fails while parallel Lane 4 wins oracle verification in 1.59 s (3.5× faster than sequential).</sub>
+
+Try it live at **[https://rowflow.duckdns.org](https://rowflow.duckdns.org)**, or run the same app in one container or locally: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required for the deterministic oracle, CLI, MCP offline checks, or recorded replays. The header switches between **Payment trace** (orders, items and payments) and **Any tables & SQL race** (any 2–4 tables and the 4-lane parallel repair race).
 
 | Original join: two R$239.39 payments counted once per item | Distinct amounts: the second equal payment is dropped |
 |---|---|
@@ -418,7 +429,7 @@ Runs live in memory only, in a bounded store (8 runs, 30-minute idle expiry, 410
 ## Known limits
 
 - Single process and worker, no accounts or tenancy; runs live in memory and are lost on restart. Expose it publicly only in public-demo mode, as one instance.
-- One metric, one currency per run (BRL, USD, EUR or GBP, all with two decimals; no conversion between currencies); an intentional item-level report needs a different contract.
+- In Payment mode, one metric and one currency per run (BRL, USD, EUR or GBP, all with two decimals; no conversion between currencies); an intentional item-level report needs a different contract. Any-tables mode supports 1–2 conserved numeric metrics across arbitrary 2–4 CSV schemas.
 - The export assertion guards the `reported` view against a broken query; it does not detect tampering with the input tables themselves.
 - `SUM(DISTINCT)` attribution is shown by payment row order; SQL itself does not say which equal payment survives.
 - Expired-run memory covers the most recently expired runs; older IDs return 404.
