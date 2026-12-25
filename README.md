@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/JahanzaibMohsin9/rowflow/actions/workflows/ci.yml/badge.svg)](https://github.com/JahanzaibMohsin9/rowflow/actions/workflows/ci.yml)
 
-**Live demo:** [https://rowflow.duckdns.org](https://rowflow.duckdns.org) · **Judging?** Start with [JUDGE.md](JUDGE.md) — 2-minute walkthrough and measured benchmarks.
+**Judging?** Start with [JUDGE.md](JUDGE.md) — 2-minute walkthrough and measured benchmarks.
 
 <sub>Indie Track · Open + Closed (Fireworks Nexus Auto) · 4-Lane Ultra-Fast SQL Repair Race · Live Web UI · CLI · 4-Tool MCP Server · GitHub Action · 400+ Automated Tests</sub>
 
@@ -23,7 +23,7 @@ RowFlow helps an analyst decide whether to publish a SQL report. An independent 
 
 <sub>In this recorded run, Lane 4 returned a passing candidate in 1.591 s. The full race, including local checks, took 1.902 s.</sub>
 
-Try it live at **[https://rowflow.duckdns.org](https://rowflow.duckdns.org)**, or run the same app in one container or locally: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required for the deterministic oracle, CLI, MCP offline checks, or recorded replays. The header switches between **Payment trace** (orders, items and payments) and **Any tables & SQL race** (any 2–4 tables and the 4-lane parallel repair race).
+Run the app in one container or locally: a FastAPI + DuckDB backend and a React + TypeScript frontend. No API key is required for the deterministic oracle, CLI, MCP offline checks, or recorded replays. The header switches between **Payment trace** (orders, items and payments) and **Any tables & SQL race** (any 2–4 tables and the 4-lane parallel repair race).
 
 | Original join: two R$239.39 payments counted once per item | Distinct amounts: the second equal payment is dropped |
 |---|---|
@@ -71,7 +71,7 @@ FastAPI serves the built frontend and the API from one process (`/api/*` takes p
 | Optional model advisor | consent-gated | off |
 | SQL repair | opt-in with a server key | recorded replay, plus opt-in live calls if a server key is configured |
 
-The image runs uvicorn with `--proxy-headers --forwarded-allow-ips=127.0.0.1`. On the live VM Caddy runs on the host and proxies to the container over loopback (`docker run --network host`), so `X-Forwarded-For` is trusted only from 127.0.0.1 and the public-demo per-IP limits (3 races and 3 custom-SQL repairs per 10 minutes) see the real client IP. A server-side `FIREWORKS_API_KEY` is supplied at run time through a root-owned `0600` env file (`--env-file`), never baked into the image or Git; without it live lanes return "unavailable" and the UI shows the recorded replay.
+The image runs uvicorn with `--proxy-headers --forwarded-allow-ips=127.0.0.1`. To host it, run Caddy on the host and proxy to the container over loopback (`docker run --network host`), so `X-Forwarded-For` is trusted only from 127.0.0.1 and the public-demo per-IP limits (3 races and 3 custom-SQL repairs per 10 minutes) see the real client IP. A server-side `FIREWORKS_API_KEY` is supplied at run time through a root-owned `0600` env file (`--env-file`), never baked into the image or Git; without it live lanes return "unavailable" and the UI shows the recorded replay.
 
 Oversized uploads are refused from their `Content-Length` before the body is parsed. The sample, the 2,000-order benchmark, the custom SQL tester and export all work in public-demo mode, and the UI states that uploads are processed in server memory and never stored. Use `-e ROWFLOW_PUBLIC_DEMO=0` for local-size limits. The container honours `PORT`. Runs live in process memory, so deploy it as **one instance with one worker** on a host that keeps the process running between requests; `GET /api/config` reports the active mode and limits.
 

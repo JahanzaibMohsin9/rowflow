@@ -1,6 +1,6 @@
 # Judge RowFlow in 2 minutes
 
-**Live demo:** [https://rowflow.duckdns.org](https://rowflow.duckdns.org) — or run the single container below.
+Run the single container below, or start it locally.
 
 **Track:** Indie · **Model category:** Open + closed (Nexus Auto) · **400+ automated tests**
 
